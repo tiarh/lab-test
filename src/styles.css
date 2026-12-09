@@ -121,8 +121,8 @@ details code { display: inline-block; background: #eef4ed; margin: 3px 5px 0 0; 
 .terminal-output { height: 239px; margin: 10px; }
 .terminal-output .xterm { height: 100%; }
 .command-form { display: flex; gap: 8px; align-items: center; border-top: 1px solid #365648; padding: 8px 11px; }
-.command-prompt { color: #a3dda9; font: 13px Consolas, monospace; overflow-wrap: anywhere; max-width: 38%; }
-.command-form input { width: 100%; min-width: 0; border: 0; background: transparent; color: #eef7ec; padding: 6px 3px; font: 13px Consolas, monospace; }
+.command-prompt { color: #a3dda9; font: 13px Consolas, monospace; overflow-wrap: anywhere; max-width: 38%; flex: 0 0 auto; }
+.command-form input { flex: 1; min-width: 0; border: 0; background: transparent; color: #eef7ec; padding: 6px 3px; font: 13px Consolas, monospace; }
 .command-form input::placeholder { color: #a0b8aa; }
 .command-form button { color: #bce4c6; border: 0; background: #254638; border-radius: 6px; width: 32px; height: 29px; display: grid; place-items: center; flex-shrink: 0; }
 .probe-list { list-style: none; padding: 0; margin: 11px 0; }
