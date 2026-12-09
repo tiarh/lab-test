@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { Activity, ArrowLeft, Check, ChevronDown, Download, RotateCcw, TestTube2, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, X } from 'lucide-react';
 import { probes, vendors, commandGuide, type Scenario } from './catalog';
 import { getPrompt, getStatus, grade, probe, type ProbeId } from './engine';
 import { configurationChanged, type Attempt, type Evidence } from './session';
@@ -135,17 +135,17 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
 
   return (
     <div className="workbench">
-      <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={17} /> Katalog lab</button>
-      <div className="workspace-header">
-        <div>
-          <div className="eyebrow">{scenario.code} <span>•</span> {vendor.name} {vendor.os}</div>
-          <h1>{scenario.title}</h1>
-        </div>
+      <div className="workspace-toolbar">
+        <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={17} /> Katalog lab</button>
         <div className="workspace-actions">
           {attempt.completed && <span className="success-label"><Check size={16} /> Selesai</span>}
           <button className="secondary-button" type="button" disabled={busy} onClick={() => setAskReset(!askReset)}><RotateCcw size={16} /> Reset lab</button>
         </div>
       </div>
+      <header className="workspace-header">
+        <h1>{scenario.title}</h1>
+        <p className="ticket-meta"><span className="case-code">{scenario.code}</span> · {vendor.name} {vendor.os}</p>
+      </header>
       {askReset && <div className="notice reset-notice" role="alert">
         <span>Reset akan mengembalikan konfigurasi dan catatan ke awal tiket.</span>
         <button type="button" className="secondary-button" onClick={() => setAskReset(false)}>Batal</button>
@@ -154,7 +154,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
       <div className="workspace-grid">
         <div className="left-stack">
           <section className="panel ticket">
-            <div className="panel-title"><span className="small-glyph"><Activity size={18} /></span><h2>Tiket latihan</h2></div>
+            <div className="panel-title"><h2>Tiket latihan</h2></div>
             <p>{scenario.brief}</p>
             <ul>{scenario.checks.map((check) => <li key={check}>{check}</li>)}</ul>
             <details>
@@ -163,8 +163,10 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
               {commandGuide(attempt.vendor, scenario.id).map((command) => <code key={command}>{command}</code>)}
             </details>
           </section>
+          <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)} client={client}
+            busy={busy} onClient={setClient} onCommand={runCommand} />
           <section className="panel topology-panel">
-            <div className="panel-title"><h2>Topologi jaringan</h2><span className="muted tag">Simulasi</span></div>
+            <div className="panel-title"><h2>Topologi jaringan</h2></div>
             <Topology lan={status.lan} wan={status.wan} />
             <details className="addressing">
               <summary>Denah alamat <ChevronDown size={15} /></summary>
@@ -177,12 +179,11 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
               </dl>
             </details>
           </section>
-          <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)} client={client} busy={busy} onCommand={runCommand} />
         </div>
         <aside className="right-stack">
           <section className="panel verification">
-            <div className="panel-title"><span className="small-glyph"><TestTube2 size={18} /></span><h2>Verifikasi koneksi</h2></div>
-            <div className="client-select" aria-label="Pilih PC pengujian">
+            <div className="panel-title"><h2>Verifikasi koneksi</h2></div>
+            <div className="client-select" role="group" aria-label="Pilih PC pengujian">
               <button type="button" aria-pressed={client === 'a'} onClick={() => setClient('a')}>PC A</button>
               <button type="button" aria-pressed={client === 'b'} onClick={() => setClient('b')}>PC B</button>
             </div>

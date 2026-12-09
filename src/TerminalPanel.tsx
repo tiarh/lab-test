@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { Command, CornerDownLeft, Monitor, Router } from 'lucide-react';
+import { CornerDownLeft, Monitor, Router } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 
 type Source = 'router' | 'client';
@@ -12,10 +12,11 @@ type Props = {
   prompt: string;
   client: 'a' | 'b';
   busy: boolean;
+  onClient: (client: 'a' | 'b') => void;
   onCommand: (source: Source, input: string) => void;
 };
 
-export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onCommand }: Props) {
+export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onClient, onCommand }: Props) {
   const [source, setSource] = useState<Source>('router');
   const [input, setInput] = useState('');
   const [histories, setHistories] = useState<Record<Source, string[]>>({ router: [], client: [] });
@@ -30,11 +31,12 @@ export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onCo
     const console = new Terminal({
       disableStdin: true, convertEol: true, cursorInactiveStyle: 'none',
       fontFamily: "'Cascadia Code', Consolas, monospace", fontSize: 13, lineHeight: 1.25,
-      theme: { background: '#10201c', foreground: '#b5d8c8', selectionBackground: '#31554a' },
+      theme: { background: '#192520', foreground: '#d0e1d5', selectionBackground: '#3c594b' },
     });
     const fit = new FitAddon();
     console.loadAddon(fit);
     console.open(container.current);
+    if (console.textarea) console.textarea.tabIndex = -1;
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(container.current);
     terminal.current = console;
@@ -76,11 +78,15 @@ export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onCo
   return (
     <section className="terminal-panel" aria-label="Terminal latihan">
       <div className="terminal-toolbar">
-        <div className="console-tabs" aria-label="Perangkat terminal">
+        <div className="console-tabs" role="group" aria-label="Perangkat terminal">
           <button type="button" aria-pressed={source === 'router'} onClick={() => switchSource('router')}><Router size={16} /> Router CLI</button>
-          <button type="button" aria-pressed={source === 'client'} onClick={() => switchSource('client')}><Monitor size={16} /> PC pelanggan</button>
+          {(['a', 'b'] as const).map((device) => (
+            <button key={device} type="button" aria-pressed={source === 'client' && client === device} onClick={() => {
+              onClient(device);
+              switchSource('client');
+            }}><Monitor size={15} /> PC {device.toUpperCase()}</button>
+          ))}
         </div>
-        <Command className="toolbar-icon" size={16} aria-hidden="true" />
       </div>
       <div className="terminal-output" ref={container} aria-hidden="true" />
       <div className="sr-only" role="log" aria-label="Output terminal">{log.slice(-40).join('\n')}</div>
