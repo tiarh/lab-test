@@ -66,11 +66,12 @@ test('configure a fresh Huawei AR in vendor-specific CLI views', async ({ page }
 
 test('DNS repair acts on each simulated PC independently', async ({ page }) => {
   await openLab(page, 'IP bisa, nama gagal', 'Cisco');
-  await page.getByRole('button', { name: 'PC pelanggan', exact: true }).click();
+  const terminalDevices = page.getByRole('group', { name: 'Perangkat terminal' });
+  await terminalDevices.getByRole('button', { name: 'PC A', exact: true }).click();
   await command(page, 'dns 198.51.100.53', true);
   await page.getByRole('button', { name: 'Periksa penyelesaian' }).click();
   await expect(page.getByRole('status')).toContainText('PC B');
-  await page.getByRole('button', { name: 'PC B', exact: true }).click();
+  await terminalDevices.getByRole('button', { name: 'PC B', exact: true }).click();
   await command(page, 'dns 198.51.100.53', true);
   await page.getByRole('button', { name: 'Periksa penyelesaian' }).click();
   await expect(page.getByRole('status')).toContainText('Kedua PC');
@@ -96,4 +97,24 @@ test('catalog and workspace fit on a phone viewport', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Uplink tidak aktif', level: 1 })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(page.getByRole('textbox', { name: 'Perintah CLI' })).toBeVisible();
+});
+
+test('catalog filters by ticket type and shows the selected profile in the lab', async ({ page }) => {
+  await page.goto('./');
+  const catalog = page.getByRole('list', { name: 'Kasus latihan' });
+  const profiles = page.getByRole('group', { name: 'Profil perangkat' });
+  await profiles.getByRole('button', { name: 'Huawei' }).click();
+  await page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Provisioning' }).click();
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await catalog.getByRole('button', { name: 'Buka lab Aktivasi pelanggan baru' }).click();
+  await expect(page.getByRole('heading', { name: 'Aktivasi pelanggan baru', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page.getByText('LAB-101 · Huawei AR · VRP')).toBeVisible();
+  await page.getByRole('button', { name: 'Katalog lab', exact: true }).click();
+  await page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Eskalasi' }).click();
+  await catalog.getByRole('button', { name: 'Buka lab Gangguan di jaringan ISP' }).click();
+  await expect(catalog.getByRole('alert')).toContainText('mengganti percobaan');
+  await catalog.getByRole('button', { name: 'Batal' }).click();
+  await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();
+  await expect(page.getByRole('heading', { name: 'Aktivasi pelanggan baru', level: 1 })).toBeVisible();
 });
