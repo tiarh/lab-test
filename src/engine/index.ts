@@ -12,9 +12,11 @@ export type {
   NatChange, NatChangeCode, NatChangeResult, NatPreview,
 } from './changes'
 export {
-  DIAGNOSIS_ONLY, LAB_ADDRESSES, PORTS, VENDOR_PORTS, configurationKey, createLab, formatCidr, getStatus, grade, probe,
+  DIAGNOSIS_ONLY, LAB_ADDRESSES, PORTS, VENDOR_PORTS, configurationKey, createLab, formatCidr, getStatus, grade, probe, probeOutput,
 } from './model'
-export type { ClientId, GradeOptions, LabState, PortId, ProbeId, ScenarioId, Vendor } from './model'
+export type { ClientId, GradeOptions, LabState, PortId, ProbeId, ProbeResult, ProbeStatus, ScenarioId, Vendor } from './model'
+export { revealDiagnosis } from './assessment'
+export { migrateLegacyDiagnosticLine } from './legacy-diagnostics'
 export { executeClientCommand } from './diagnostics'
 
 const adapters = {

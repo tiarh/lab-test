@@ -267,7 +267,7 @@ details code { display: inline-block; max-width: 100%; background: #edf2ec; marg
   font-weight: 700;
 }
 .probe-list button:hover:not(:disabled) { border-color: #acbfae; }
-.probe-list .probe-detail { grid-column: 1 / -1; padding-top: 2px; }
+.probe-list .probe-detail { grid-column: 1 / -1; padding-top: 2px; white-space: pre-line; }
 .probe-ok { color: #276343; }
 .probe-fail { color: #a53f30; }
 .icon-button { display: grid; place-items: center; color: var(--accent); border: 1px solid var(--line); background: #f4f7f3; border-radius: 6px; width: 34px; height: 33px; padding: 0; }
@@ -286,6 +286,11 @@ details code { display: inline-block; max-width: 100%; background: #edf2ec; marg
 .assessment, .notice { padding: 10px 12px; border-radius: 6px; font-size: .85rem; }
 .assessment { margin-top: 10px; background: #f6ebe4; color: #783c2d; }
 .assessment.passed { background: var(--accent-surface); color: var(--accent); }
+.assessment-result h3 { margin: 12px 0 5px; font-size: .9rem; }
+.assessment-result > p:last-child { font-size: .85rem; line-height: 1.54; color: var(--muted); }
+.training-modes { width: fit-content; }
+.training-hints { margin-top: 10px; }
+.training-hints ol { margin: 8px 0; padding-left: 20px; }
 .notice { background: #f7f0df; border: 1px solid #e8dbc0; color: #5f4b2b; margin: 12px 0; }
 .reset-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .reset-notice > span { flex: 1 1 250px; }

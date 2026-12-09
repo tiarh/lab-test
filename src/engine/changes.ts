@@ -27,7 +27,7 @@ export interface NatChangeResult {
   detail?: string
 }
 
-const INVALID_SOURCE = 'Sumber NAT harus berupa prefix IPv4 yang valid, misalnya 192.168.10.0/24.'
+const INVALID_SOURCE = 'Sumber NAT harus berupa alamat IPv4 dengan panjang prefix yang valid.'
 const INVALID_PORT = 'Antarmuka keluar harus wan atau lan.'
 const INVALID_INDEX = 'Indeks aturan NAT tidak valid.'
 const UNKNOWN_CHANGE = 'Perubahan NAT tidak dikenal.'

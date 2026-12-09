@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { configurationKey, createLab, type LabState } from './engine';
+import { configurationKey, createLab, probeOutput, type LabState } from './engine';
 import {
   commitGuiChange, makeAttempt, normalizeAttempt, undoGuiChange,
   type Attempt,
@@ -15,12 +15,37 @@ function repairedNat(state: LabState): LabState {
 describe('attempt normalization', () => {
   it('loads an old alpha attempt that has no checkpoints', () => {
     const attempt = makeAttempt('mikrotik', 'nat');
-    const legacy: Record<string, unknown> = { ...attempt };
+    const legacy: Record<string, unknown> = { ...attempt, version: 1 };
     delete legacy.checkpoints;
     const loaded = normalizeAttempt(legacy);
     expect(loaded).toBeDefined();
     expect(loaded?.checkpoints).toEqual([]);
     expect(loaded?.state).toEqual(attempt.state);
+  });
+
+  it('migrates old probe evidence and automatic CLI output without losing progress', () => {
+    const attempt = makeAttempt('mikrotik', 'nat');
+    const original = commitGuiChange(attempt, repairedNat(attempt.state), 'Aturan ditambahkan');
+    const diagnosis = 'Trafik PC keluar tanpa translasi sumber yang sesuai. ISP tidak memiliki rute balik.';
+    const legacy = {
+      ...original,
+      version: 1,
+      evidence: [{ id: 'client-internet', origin: 'a', revision: 0, ok: false, detail: diagnosis }],
+      clientLog: ['PC-A> curl status.lab.test', diagnosis],
+      commands: ['PC-A> curl status.lab.test'],
+      notes: 'Dua PC terdampak.',
+      completed: true,
+    };
+    const loaded = normalizeAttempt(legacy);
+    expect(loaded).toMatchObject({
+      version: 2, key: attempt.key, state: original.state, revision: original.revision,
+      checkpoints: original.checkpoints, commands: legacy.commands, notes: legacy.notes, completed: true,
+      evidence: [{ id: 'client-internet', origin: 'a', revision: 0, status: 'failed', rawOutput: probeOutput('client-internet', 'failed') }],
+    });
+    expect(loaded?.clientLog[0]).toBe(legacy.commands[0]);
+    expect(loaded?.clientLog[1]).not.toContain(diagnosis);
+    expect(JSON.stringify(loaded)).not.toContain(diagnosis);
+    expect(normalizeAttempt(loaded)).toEqual(loaded);
   });
 
   it('drops malformed checkpoints instead of rejecting the attempt', () => {

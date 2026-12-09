@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, SlidersHorizontal, Terminal as TerminalIcon, X } from 'lucide-react';
 import { probes, vendors, commandGuide, type Scenario } from './catalog';
 import { getPrompt, getStatus, grade, probe, type NatChange, type ProbeId } from './engine';
-import { commitGuiChange, configurationChanged, undoGuiChange, type Attempt, type Evidence } from './session';
+import { commitGuiChange, configurationChanged, undoGuiChange, type Attempt, type Evidence, type TrainingMode } from './session';
 import type { CommandRequest, ConfigureRequest, WorkerResponse } from './worker-protocol';
 import { ConfigurationPanel, type ConfigDevice } from './ConfigurationPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { Topology } from './Topology';
+import { AssessmentResult } from './AssessmentResult';
 
 function originFor(id: ProbeId, client: 'a' | 'b'): Evidence['origin'] {
   return id === 'wan-gateway' || id === 'router-internet' ? 'router' : client;
@@ -30,15 +31,18 @@ type Props = {
   attempt: Attempt;
   scenario: Scenario;
   setAttempt: Dispatch<SetStateAction<Attempt | undefined>>;
+  trainingMode: TrainingMode;
+  onTrainingMode: (mode: TrainingMode) => void;
   onBack: () => void;
   onReset: () => void;
 };
 
-export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }: Props) {
+export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTrainingMode, onBack, onReset }: Props) {
   const [busy, setBusy] = useState(false);
   const [client, setClient] = useState<'a' | 'b'>('a');
   const [result, setResult] = useState<{ passed: boolean; detail: string; revision: number }>();
   const [askReset, setAskReset] = useState(false);
+  const [hintCount, setHintCount] = useState(0);
   const [view, setView] = useState<'terminal' | 'config'>('terminal');
   const [configDevice, setConfigDevice] = useState<ConfigDevice>('router');
   const [configError, setConfigError] = useState<{ detail: string; code?: string }>();
@@ -165,7 +169,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
         escalated: escalation,
         evidence: attempt.evidence
           .filter((reading) => reading.revision === attempt.revision && reading.origin === 'router')
-          .filter((reading) => reading.id === 'wan-gateway' ? reading.ok : !reading.ok)
+          .filter((reading) => reading.id === 'wan-gateway' ? reading.status === 'passed' : reading.status === 'failed')
           .map((reading) => reading.id),
       });
     setResult({ ...next, revision: attempt.revision });
@@ -183,7 +187,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
       ...attempt.evidence.map((entry) => {
         const origin = entry.origin === 'router' ? 'Router' : `PC ${entry.origin.toUpperCase()}`;
         const snapshot = entry.revision === attempt.revision ? 'Terkini' : `Riwayat revisi ${entry.revision}`;
-        return `${snapshot} · ${probes.find((item) => item.id === entry.id)?.label} · ${origin} · ${entry.ok ? 'LULUS' : 'GAGAL'} · ${entry.detail}`;
+        return `${snapshot} · ${probes.find((item) => item.id === entry.id)?.label} · ${origin} · ${entry.status === 'passed' ? 'LULUS' : 'GAGAL'} · ${entry.rawOutput}`;
       }),
       '', 'Handover', attempt.notes.trim(), '', 'Riwayat perintah', ...attempt.commands,
     ].join('\n');
@@ -219,11 +223,23 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
             <div className="panel-title"><h2>Tiket latihan</h2></div>
             <p>{scenario.brief}</p>
             <ul>{scenario.checks.map((check) => <li key={check}>{check}</li>)}</ul>
-            <details>
-              <summary>Petunjuk CLI <ChevronDown size={15} /></summary>
-              <p>{scenario.lesson}</p>
-              {commandGuide(attempt.vendor, scenario.id).map((command) => <code key={command}>{command}</code>)}
-            </details>
+            <div className="training-modes client-select" role="group" aria-label="Mode latihan">
+              <button type="button" aria-pressed={trainingMode === 'noc'} onClick={() => onTrainingMode('noc')}>Mode NOC</button>
+              <button type="button" aria-pressed={trainingMode === 'learning'} onClick={() => onTrainingMode('learning')}>Mode belajar</button>
+            </div>
+            {trainingMode === 'learning' && (
+              <details className="training-hints">
+                <summary>Petunjuk bertahap <ChevronDown size={15} /></summary>
+                {hintCount > 0 && <ol>{scenario.hints.slice(0, hintCount).map((hint) => <li key={hint}>{hint}</li>)}</ol>}
+                {hintCount < scenario.hints.length ? (
+                  <button type="button" className="text-button" onClick={() => setHintCount((count) => count + 1)}>
+                    {hintCount === 0 ? 'Tampilkan petunjuk pertama' : 'Tampilkan petunjuk berikutnya'}
+                  </button>
+                ) : (
+                  <div>{commandGuide(attempt.vendor).map((command) => <code key={command}>{command}</code>)}</div>
+                )}
+              </details>
+            )}
           </section>
           <div className="panel-switch" role="group" aria-label="Mode panel kerja">
             <button type="button" aria-pressed={view === 'terminal'} onClick={() => setView('terminal')}>
@@ -270,9 +286,9 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
                   && reading.origin === originFor(item.id, client) && reading.revision === attempt.revision);
                 return <li key={item.id}>
                   <div><b>{item.label}</b><small>{item.origin}</small></div>
-                  {latest && <span className={latest.ok ? 'probe-ok' : 'probe-fail'} title={latest.detail} aria-label={latest.ok ? 'Lulus' : 'Gagal'}>{latest.ok ? <Check size={15} /> : <X size={15} />}</span>}
+                  {latest && <span className={latest.status === 'passed' ? 'probe-ok' : 'probe-fail'} aria-label={latest.status === 'passed' ? 'Lulus' : 'Gagal'}>{latest.status === 'passed' ? <Check size={15} /> : <X size={15} />}</span>}
                   <button type="button" disabled={busy} aria-label={`Uji ${item.label} · ${item.origin}`} onClick={() => record([item.id])}>Uji</button>
-                  {latest && <small className="probe-detail">{latest.detail}</small>}
+                  {latest && <small className="probe-detail">{latest.rawOutput}</small>}
                 </li>;
               })}
             </ul>
@@ -286,7 +302,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
                 setAttempt((current) => current ? { ...current, notes } : current);
               }} />
             <button type="button" className="primary-button full" disabled={busy} onClick={assess}>{scenario.id === 'upstream' ? 'Nilai eskalasi' : 'Periksa penyelesaian'}</button>
-            {result?.revision === attempt.revision && <p className={result.passed ? 'assessment passed' : 'assessment failed'} role="status">{result.detail}</p>}
+            {result?.revision === attempt.revision && <AssessmentResult result={result} state={attempt.state} />}
           </section>
         </aside>
       </div>

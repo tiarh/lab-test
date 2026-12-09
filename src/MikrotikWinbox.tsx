@@ -10,6 +10,7 @@ type Props = {
   attempt: Attempt;
   vendor: Vendor;
   busy: boolean;
+  readOnly: boolean;
   onApply: (change: NatChange, label: string, baseRevision: number) => void;
   onUndo: () => void;
   error?: { detail: string; code?: string };
@@ -59,7 +60,7 @@ function describeNatRule(rule: LabState['nat'][number] | undefined, vendor: Vend
 }
 
 export function MikrotikWinbox({
-  attempt, vendor, busy, onApply, onUndo, error, syncToken,
+  attempt, vendor, busy, readOnly, onApply, onUndo, error, syncToken,
 }: Props) {
   const [draft, setDraft] = useState<Draft>(() => makeDraft(attempt));
   const [stale, setStale] = useState(false);
@@ -98,11 +99,11 @@ export function MikrotikWinbox({
   const change: NatChange = draft.mode === 'add'
     ? { action: 'add', port: draft.port, source: draft.source.trim() === '' ? null : draft.source }
     : { action: 'set', index: draft.index, port: draft.port, source: draft.source };
-  const preview = previewNatChange(attempt.state, change);
-  const validationError = preview.valid ? undefined : preview.errors[0];
+  const preview = readOnly ? undefined : previewNatChange(attempt.state, change);
+  const validationError = preview?.errors[0];
   const dirty = draft.mode === 'add' || draft.port !== draft.basePort || draft.source !== draft.baseSource;
-  const canApply = !stale && dirty && preview.valid && !busy;
-  const canRemove = draft.mode === 'edit' && !!rule && !stale && !busy;
+  const canApply = !readOnly && !stale && dirty && !!preview?.valid && !busy;
+  const canRemove = !readOnly && draft.mode === 'edit' && !!rule && !stale && !busy;
 
   function selectRule(index: number) {
     const next = attempt.state.nat[index];
@@ -116,7 +117,7 @@ export function MikrotikWinbox({
   }
 
   function addRule() {
-    if (stale) return;
+    if (readOnly || stale || busy) return;
     setDraft({
       mode: 'add', index: -1, port: 'wan', source: '',
       basePort: 'wan', baseSource: '', baseRevision: attempt.revision,
@@ -143,7 +144,7 @@ export function MikrotikWinbox({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canApply || !preview.change) return;
+    if (!canApply || !preview?.change) return;
     if (draft.mode === 'add') {
       const added = preview.after[preview.after.length - 1];
       const addedSource = added?.source ? formatCidr(added.source) : 'semua sumber';
@@ -167,8 +168,8 @@ export function MikrotikWinbox({
   const beforeText = draft.mode === 'add'
     ? 'Belum ada aturan baru.'
     : describeNatRule(attempt.state.nat[draft.index], vendor);
-  let afterText = 'Perubahan belum valid.';
-  if (preview.valid) {
+  let afterText = readOnly ? beforeText : 'Perubahan belum valid.';
+  if (preview?.valid) {
     afterText = draft.mode === 'add'
       ? describeNatRule(preview.after[preview.after.length - 1], vendor)
       : describeNatRule(preview.after[draft.index], vendor);
@@ -206,17 +207,17 @@ export function MikrotikWinbox({
               </div>
               <div className="winbox-field">
                 <label htmlFor="config-port">Antarmuka keluar</label>
-                <select id="config-port" value={draft.port} disabled={busy}
+                <select id="config-port" value={draft.port} disabled={readOnly || busy}
                   onChange={(event) => setDraft((current) => ({ ...current, port: event.target.value as PortId }))}>
                   {PORTS.map((port) => <option key={port} value={port}>{VENDOR_PORTS[vendor][port]}</option>)}
                 </select>
               </div>
               <div className="winbox-field">
                 <label htmlFor="config-source">Sumber subnet</label>
-                <input id="config-source" value={draft.source} disabled={busy}
+                <input id="config-source" value={draft.source} disabled={readOnly || busy}
                   aria-invalid={!!validationError}
                   aria-describedby={validationError ? 'config-source-error' : undefined}
-                  autoComplete="off" spellCheck={false} placeholder="192.168.10.0/24"
+                  autoComplete="off" spellCheck={false} placeholder="Alamat IPv4/prefix"
                   onChange={(event) => setDraft((current) => ({ ...current, source: event.target.value }))} />
                 {validationError && <p id="config-source-error" className="field-error" role="alert">{validationError}</p>}
               </div>
@@ -237,7 +238,7 @@ export function MikrotikWinbox({
         </div>
         <div className="winbox-dialog-actions">
           <button type="submit" className="primary-button" disabled={!canApply}>Terapkan</button>
-          <button type="button" className="secondary-button" disabled={busy} onClick={onUndo}>Batalkan perubahan GUI</button>
+          <button type="button" className="secondary-button" disabled={readOnly || busy} onClick={onUndo}>Batalkan perubahan GUI</button>
           <button type="button" className="secondary-button" onClick={() => setDialogOpen(false)}>Tutup</button>
         </div>
       </form>
@@ -251,13 +252,13 @@ export function MikrotikWinbox({
         <span className="winbox-controls" aria-hidden="true"><i /><i /><i /></span>
       </div>
       <div className="winbox-toolbar">
-        <button type="button" className="winbox-tool" onClick={addRule} disabled={!!stale || busy}>
+        <button type="button" className="winbox-tool" onClick={addRule} disabled={readOnly || stale || busy}>
           <Plus size={15} /> Tambah
         </button>
         <button type="button" className="winbox-tool" onClick={removeRule} disabled={!canRemove}>
           <Trash2 size={15} /> Hapus
         </button>
-        <button type="button" className="winbox-tool" onClick={onUndo} disabled={busy}>
+        <button type="button" className="winbox-tool" onClick={onUndo} disabled={readOnly || busy}>
           <RotateCcw size={15} /> Undo
         </button>
         <button type="button" className="winbox-tool" onClick={reload} disabled={busy}>
@@ -288,6 +289,7 @@ export function MikrotikWinbox({
             <h2>IP &gt; Firewall &gt; NAT</h2>
             <span className="winbox-badge">chain srcnat</span>
           </div>
+          {readOnly && <p className="notice config-notice" role="status">Perubahan tidak diizinkan pada tiket ini.</p>}
           <div className="winbox-table-wrap">
             <table className="winbox-table" aria-label="Daftar aturan NAT">
               <thead>
@@ -295,7 +297,7 @@ export function MikrotikWinbox({
               </thead>
               <tbody>
                 {attempt.state.nat.length === 0 ? (
-                  <tr><td colSpan={5} className="winbox-empty">Belum ada aturan NAT. Gunakan Tambah.</td></tr>
+                  <tr><td colSpan={5} className="winbox-empty">Belum ada aturan NAT.</td></tr>
                 ) : attempt.state.nat.map((item, index) => {
                   const selected = draft.mode === 'edit' && draft.index === index;
                   return (
@@ -314,7 +316,7 @@ export function MikrotikWinbox({
           </div>
           {!dialogOpen && sessionNotices}
           <p className="winbox-hint">
-            Klik baris untuk membuka properti. Perubahan diterapkan eksplisit lewat tombol Terapkan.
+            Klik baris untuk membuka properti.
           </p>
           {dialogOpen && dialog}
         </div>

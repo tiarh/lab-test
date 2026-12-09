@@ -19,7 +19,7 @@ async function command(page: Page, text: string, client = false) {
 }
 
 test('NAT evidence, full recovery, and resume', async ({ page }) => {
-  await openLab(page, 'Router online, pelanggan offline');
+  await openLab(page, 'Layanan kantor tidak bisa dibuka');
   await page.getByRole('button', { name: 'Jalankan semua probe' }).click();
   await expect(page.getByRole('button', { name: 'Uji IP eksternal · PC → tujuan' }).locator('..').getByLabel('Gagal')).toBeVisible();
   await command(page, '/ip firewall nat print');
@@ -65,7 +65,7 @@ test('configure a fresh Huawei AR in vendor-specific CLI views', async ({ page }
 });
 
 test('DNS repair acts on each simulated PC independently', async ({ page }) => {
-  await openLab(page, 'IP bisa, nama gagal', 'Cisco');
+  await openLab(page, 'Akses lewat nama gagal', 'Cisco');
   const terminalDevices = page.getByRole('group', { name: 'Perangkat terminal' });
   await terminalDevices.getByRole('button', { name: 'PC A', exact: true }).click();
   await command(page, 'dns 198.51.100.53', true);
@@ -78,7 +78,7 @@ test('DNS repair acts on each simulated PC independently', async ({ page }) => {
 });
 
 test('escalation accepts evidence collected at the router rather than PC', async ({ page }) => {
-  await openLab(page, 'Gangguan di jaringan ISP');
+  await openLab(page, 'Layanan eksternal tidak merespons');
   await page.getByRole('textbox', { name: 'Catatan handover' }).fill('Dua PC terdampak. Gateway ISP merespons, tujuan eksternal gagal dari router. Mohon tim ISP investigasi.');
   await page.getByRole('button', { name: 'Nilai eskalasi' }).click();
   await expect(page.getByRole('status')).toContainText('Rekam bukti');
@@ -93,8 +93,8 @@ test('catalog and workspace fit on a phone viewport', async ({ page }) => {
   await page.goto('./');
   await expect(page.getByRole('heading', { name: 'Katalog lab' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole('button', { name: 'Buka lab Uplink tidak aktif' }).click();
-  await expect(page.getByRole('heading', { name: 'Uplink tidak aktif', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Buka lab Koneksi pelanggan terputus' }).click();
+  await expect(page.getByRole('heading', { name: 'Koneksi pelanggan terputus', level: 1 })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(page.getByRole('textbox', { name: 'Perintah CLI' })).toBeVisible();
 });
@@ -112,7 +112,7 @@ test('catalog filters by ticket type and shows the selected profile in the lab',
   await expect(page.getByText('LAB-101 · Huawei AR · VRP')).toBeVisible();
   await page.getByRole('button', { name: 'Katalog lab', exact: true }).click();
   await page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Eskalasi' }).click();
-  await catalog.getByRole('button', { name: 'Buka lab Gangguan di jaringan ISP' }).click();
+  await catalog.getByRole('button', { name: 'Buka lab Layanan eksternal tidak merespons' }).click();
   await expect(catalog.getByRole('alert')).toContainText('mengganti percobaan');
   await catalog.getByRole('button', { name: 'Batal' }).click();
   await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();

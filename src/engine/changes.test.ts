@@ -47,6 +47,7 @@ describe('typed NAT changes', () => {
       expect(result.accepted).toBe(false)
       expect(result.code).toBe('invalid')
       expect(result.state).toBe(seed)
+      expect(result.detail).not.toContain('192.168.10.0/24')
     }
   })
 

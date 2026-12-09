@@ -3,8 +3,8 @@ import { test, expect, type Page } from '@playwright/test';
 async function openNat(page: Page) {
   await page.goto('./');
   await page.getByRole('button', { name: 'MikroTik', exact: true }).click();
-  await page.getByRole('button', { name: 'Buka lab Router online, pelanggan offline' }).click();
-  await expect(page.getByRole('heading', { name: 'Router online, pelanggan offline', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Buka lab Layanan kantor tidak bisa dibuka' }).click();
+  await expect(page.getByRole('heading', { name: 'Layanan kantor tidak bisa dibuka', level: 1 })).toBeVisible();
 }
 
 async function command(page: Page, text: string) {
@@ -120,9 +120,9 @@ test('a stale draft is blocked and reload recovers', async ({ page }) => {
 test('read-only upstream incident rejects GUI writes', async ({ page }) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'MikroTik', exact: true }).click();
-  await page.getByRole('button', { name: 'Buka lab Gangguan di jaringan ISP' }).click();
+  await page.getByRole('button', { name: 'Buka lab Layanan eksternal tidak merespons' }).click();
   await openConfiguration(page);
-  await expect(page.getByRole('status')).toContainText('hanya mengizinkan diagnosis');
+  await expect(page.getByRole('status')).toContainText('Perubahan tidak diizinkan pada tiket ini.');
   await expect(page.getByRole('button', { name: 'Terapkan', exact: true })).toBeDisabled();
 });
 
@@ -189,7 +189,7 @@ test('an alpha attempt without checkpoints still loads and can be edited', async
   await stripCheckpoints(page);
   await page.reload();
   await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();
-  await expect(page.getByRole('heading', { name: 'Router online, pelanggan offline', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Layanan kantor tidak bisa dibuka', level: 1 })).toBeVisible();
   await openConfiguration(page);
   const source = page.getByLabel('Sumber subnet');
   await source.fill('192.168.10.0/24');
