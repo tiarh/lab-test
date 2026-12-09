@@ -154,6 +154,36 @@ test('configuration panel fits a phone viewport', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Perintah CLI' })).toBeVisible();
 });
 
+test('Winbox adds a NAT rule and the CLI reflects it', async ({ page }) => {
+  await openNat(page);
+  await openConfiguration(page);
+  const table = page.getByRole('table', { name: 'Daftar aturan NAT' });
+  await page.getByRole('button', { name: 'Tambah', exact: true }).click();
+  const source = page.getByLabel('Sumber subnet');
+  await expect(source).toHaveValue('');
+  await source.fill('192.168.40.0/24');
+  await page.getByRole('button', { name: 'Terapkan', exact: true }).click();
+  await expect(table).toContainText('192.168.40.0/24');
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await command(page, '/ip firewall nat print');
+  await expect(page.getByRole('log', { name: 'Output terminal' })).toContainText('src-address=192.168.40.0/24');
+});
+
+test('Winbox removes the selected NAT rule', async ({ page }) => {
+  await openNat(page);
+  await openConfiguration(page);
+  const table = page.getByRole('table', { name: 'Daftar aturan NAT' });
+  await page.getByRole('button', { name: 'Tambah', exact: true }).click();
+  await page.getByLabel('Sumber subnet').fill('192.168.40.0/24');
+  await page.getByRole('button', { name: 'Terapkan', exact: true }).click();
+  await expect(table).toContainText('192.168.40.0/24');
+  await page.getByRole('button', { name: 'Hapus', exact: true }).click();
+  await expect(table).not.toContainText('192.168.40.0/24');
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await command(page, '/ip firewall nat print');
+  await expect(page.getByRole('log', { name: 'Output terminal' })).not.toContainText('src-address=192.168.40.0/24');
+});
+
 test('an alpha attempt without checkpoints still loads and can be edited', async ({ page }) => {
   await openNat(page);
   await stripCheckpoints(page);
