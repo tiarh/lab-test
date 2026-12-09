@@ -12,17 +12,19 @@ type Props = {
   prompt: string;
   client: 'a' | 'b';
   busy: boolean;
+  active?: boolean;
   onClient: (client: 'a' | 'b') => void;
   onCommand: (source: Source, input: string) => void;
 };
 
-export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onClient, onCommand }: Props) {
+export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, active = true, onClient, onCommand }: Props) {
   const [source, setSource] = useState<Source>('router');
   const [input, setInput] = useState('');
   const [histories, setHistories] = useState<Record<Source, string[]>>({ router: [], client: [] });
   const [historyIndex, setHistoryIndex] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
+  const fitAddon = useRef<FitAddon | null>(null);
   const drawn = useRef<{ source: Source; count: number } | undefined>(undefined);
   const log = source === 'router' ? routerLog : clientLog;
 
@@ -37,16 +39,28 @@ export function TerminalPanel({ routerLog, clientLog, prompt, client, busy, onCl
     console.loadAddon(fit);
     console.open(container.current);
     if (console.textarea) console.textarea.tabIndex = -1;
-    const observer = new ResizeObserver(() => fit.fit());
+    const observer = new ResizeObserver(() => {
+      if (container.current && container.current.offsetWidth > 0) fit.fit();
+    });
     observer.observe(container.current);
     terminal.current = console;
+    fitAddon.current = fit;
     drawn.current = undefined;
     return () => {
       observer.disconnect();
       terminal.current = null;
+      fitAddon.current = null;
       console.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const frame = requestAnimationFrame(() => {
+      if (container.current && container.current.offsetWidth > 0) fitAddon.current?.fit();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
 
   useEffect(() => {
     const console = terminal.current;
