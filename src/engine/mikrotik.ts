@@ -1,7 +1,8 @@
+import { applyNatChange, type NatChange } from './changes'
 import { type Command, UNSUPPORTED, routeChange, setAddress } from './configuration'
 import { pingLines, traceLines } from './diagnostics'
 import {
-  type LabState, type NatRule,
+  type LabState,
   PORTS, VENDOR_PORTS, formatCidr, ipv4, network, parseCidr, portId, routeIsActive,
 } from './model'
 
@@ -68,8 +69,7 @@ function natConfig(state: LabState, action: string, tokens: string[]): string[] 
   const existing = state.nat[index]
   if (indexed && !existing) return ['failure: no such item']
   if (action === 'remove' && tokens.length === 1) {
-    state.nat.splice(index, 1)
-    return []
+    return commitNat(state, { action: 'remove', index })
   }
   if (action !== 'add' && action !== 'set') return [UNSUPPORTED]
   const fields = parameters(indexed ? tokens.slice(1) : tokens, ['chain', 'action', 'out-interface', 'src-address'])
@@ -81,13 +81,19 @@ function natConfig(state: LabState, action: string, tokens: string[]): string[] 
   if (chain !== 'srcnat' || translation !== 'masquerade' || !port || (fields['src-address'] && !source)) {
     return ['failure: specify chain=srcnat, action=masquerade, a valid out-interface and optional source prefix']
   }
-  const rule: NatRule = { port, source: source ? network(source) : null, acl: null }
-  if (indexed) {
-    state.nat[index] = rule
-  } else {
-    state.nat.push(rule)
+  const canonicalSource = source ? formatCidr(network(source)) : null
+  const change: NatChange = indexed
+    ? { action: 'set', index, port, ...(fields['src-address'] ? { source: canonicalSource } : {}) }
+    : { action: 'add', port, source: canonicalSource }
+  return commitNat(state, change)
+}
+
+function commitNat(state: LabState, change: NatChange): string[] {
+  const result = applyNatChange(state, change)
+  if (result.accepted) {
+    state.nat = result.state.nat
   }
-  return []
+  return result.lines
 }
 
 export function mikrotikPrompt(state: LabState): string {

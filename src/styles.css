@@ -290,6 +290,71 @@ details code { display: inline-block; max-width: 100%; background: #edf2ec; marg
 .reset-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .reset-notice > span { flex: 1 1 250px; }
 
+.panel-slot { min-width: 0; }
+.panel-switch { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); background: #eef1eb; border-radius: 8px; width: fit-content; }
+.panel-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 33px;
+  padding: 5px 13px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font-size: .82rem;
+  font-weight: 600;
+}
+.panel-switch button:hover { color: var(--ink); }
+.panel-switch button[aria-pressed=true] { color: var(--accent); background: var(--surface); border-color: var(--line); }
+
+.configuration-panel { display: grid; gap: 12px; min-width: 0; }
+.config-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.config-devices { display: flex; border: 1px solid var(--line); background: #eef1eb; padding: 3px; border-radius: 8px; gap: 2px; }
+.config-devices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 33px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font-size: .82rem;
+  font-weight: 600;
+}
+.config-devices button:hover { color: var(--ink); }
+.config-devices button[aria-pressed=true] { color: var(--accent); background: var(--surface); border-color: var(--line); }
+.config-close { white-space: nowrap; }
+.config-form { display: grid; gap: 11px; }
+.config-field { display: grid; gap: 5px; }
+.config-field label { font-size: .78rem; font-weight: 650; color: var(--muted); }
+.config-field select, .config-field input {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fbfcfa;
+  color: var(--ink);
+  padding: 7px 9px;
+  font-size: .86rem;
+}
+.config-field input[aria-invalid=true] { border-color: #c07a6a; background: #fbf2ef; }
+.field-error { color: #a53f30; font-size: .78rem; }
+.config-diff { display: grid; gap: 6px; background: #f4f7f3; border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; }
+.config-diff > div { display: grid; gap: 2px; }
+.config-diff span { font-size: .71rem; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.config-diff code { font: .8rem var(--mono); color: var(--accent); overflow-wrap: anywhere; }
+.config-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.config-notice, .config-stale { margin: 0; }
+.config-stale { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.config-stale > span { flex: 1 1 200px; }
+.pc-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; margin: 4px 0 10px; font-size: .84rem; }
+.pc-summary dt { color: var(--muted); }
+.pc-summary dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.config-readonly { font-size: .8rem; color: var(--muted); line-height: 1.5; }
+
 .curriculum-list { margin-top: 24px; border-block: 1px solid var(--line); }
 .curriculum-list article { display: flex; gap: 10px 18px; align-items: center; justify-content: space-between; padding: 15px 0; }
 .curriculum-list article + article { border-top: 1px solid var(--line); }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, SlidersHorizontal, Terminal as TerminalIcon, X } from 'lucide-react';
 import { probes, vendors, commandGuide, type Scenario } from './catalog';
-import { getPrompt, getStatus, grade, probe, type ProbeId } from './engine';
-import { configurationChanged, type Attempt, type Evidence } from './session';
-import type { CommandRequest, CommandResponse } from './simulator.worker';
+import { getPrompt, getStatus, grade, probe, type NatChange, type ProbeId } from './engine';
+import { commitGuiChange, configurationChanged, undoGuiChange, type Attempt, type Evidence } from './session';
+import type { CommandRequest, ConfigureRequest, WorkerResponse } from './worker-protocol';
+import { ConfigurationPanel, type ConfigDevice } from './ConfigurationPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { Topology } from './Topology';
 
@@ -21,6 +22,10 @@ function mergeEvidence(previous: Evidence[], entries: Evidence[]) {
   return merged.slice(-80);
 }
 
+type Pending =
+  | { kind: 'command'; id: number; source: 'router' | 'client'; input: string; prompt: string }
+  | { kind: 'configure'; id: number; label: string };
+
 type Props = {
   attempt: Attempt;
   scenario: Scenario;
@@ -34,8 +39,12 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
   const [client, setClient] = useState<'a' | 'b'>('a');
   const [result, setResult] = useState<{ passed: boolean; detail: string; revision: number }>();
   const [askReset, setAskReset] = useState(false);
+  const [view, setView] = useState<'terminal' | 'config'>('terminal');
+  const [configDevice, setConfigDevice] = useState<ConfigDevice>('router');
+  const [configError, setConfigError] = useState<{ detail: string; code?: string }>();
+  const [configSync, setConfigSync] = useState(0);
   const worker = useRef<Worker | null>(null);
-  const pending = useRef<{ id: number; source: 'router' | 'client'; input: string; prompt: string } | undefined>(undefined);
+  const pending = useRef<Pending | undefined>(undefined);
   const sequence = useRef(0);
   const status = getStatus(attempt.state);
   const vendor = vendors[attempt.vendor];
@@ -44,23 +53,47 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
   useEffect(() => {
     const simulator = new Worker(new URL('./simulator.worker.ts', import.meta.url), { type: 'module' });
     worker.current = simulator;
-    simulator.onmessage = ({ data }: MessageEvent<CommandResponse>) => {
+    simulator.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
       const request = pending.current;
       if (!request || request.id !== data.id) return;
       pending.current = undefined;
       setBusy(false);
+      if (request.kind === 'configure') {
+        if (!data.accepted) {
+          setConfigError({ detail: data.detail ?? 'Perubahan tidak diterapkan.', code: data.code });
+          return;
+        }
+        setConfigError(undefined);
+        const entry = `[Konfigurasi] ${request.label}`;
+        setAttempt((current) => {
+          if (!current || current.key !== currentKey) return current;
+          if (!configurationChanged(current.state, data.state)) return current;
+          const next = commitGuiChange(current, data.state, request.label);
+          return {
+            ...next,
+            routerLog: [...next.routerLog, entry],
+            commands: [...next.commands, entry].slice(-200),
+          };
+        });
+        setConfigSync((value) => value + 1);
+        return;
+      }
       setAttempt((current) => {
         if (!current || current.key !== currentKey) return current;
         const field = request.source === 'router' ? 'routerLog' : 'clientLog';
         const nextLog = [...current[field], `${request.prompt} ${request.input}`, ...data.lines];
+        const commands = [...current.commands, `${request.prompt} ${request.input}`].slice(-200);
+        if (!data.accepted) {
+          return { ...current, [field]: nextLog, commands };
+        }
         const changed = configurationChanged(current.state, data.state);
         return {
-          ...current, state: data.state, [field]: nextLog,
-          commands: [...current.commands, `${request.prompt} ${request.input}`].slice(-200),
+          ...current, state: data.state, [field]: nextLog, commands,
           revision: current.revision + Number(changed),
           completed: current.completed && !changed,
         };
       });
+      if (data.accepted) setConfigError(undefined);
     };
     simulator.onerror = () => {
       pending.current = undefined;
@@ -80,9 +113,38 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
   function runCommand(source: 'router' | 'client', input: string) {
     if (!worker.current || pending.current) return;
     const id = ++sequence.current;
-    pending.current = { id, source, input, prompt: source === 'router' ? getPrompt(attempt.state) : `PC-${client.toUpperCase()}>` };
+    pending.current = { kind: 'command', id, source, input, prompt: source === 'router' ? getPrompt(attempt.state) : `PC-${client.toUpperCase()}>` };
     setBusy(true);
-    worker.current.postMessage({ id, source, client, input, state: attempt.state } satisfies CommandRequest);
+    worker.current.postMessage({
+      kind: 'command', id, source, client, input, state: attempt.state, expectedRevision: attempt.revision,
+    } satisfies CommandRequest);
+  }
+
+  function applyConfig(change: NatChange, label: string, baseRevision: number) {
+    if (!worker.current || pending.current) return;
+    const id = ++sequence.current;
+    pending.current = { kind: 'configure', id, label };
+    setBusy(true);
+    setConfigError(undefined);
+    worker.current.postMessage({
+      kind: 'configure', id, state: attempt.state, expectedRevision: baseRevision, change,
+    } satisfies ConfigureRequest);
+  }
+
+  function undoConfig() {
+    const outcome = undoGuiChange(attempt);
+    if (!outcome.ok) {
+      setConfigError({ detail: outcome.reason });
+      return;
+    }
+    setConfigError(undefined);
+    const entry = '[Konfigurasi] Batalkan perubahan GUI';
+    setAttempt({
+      ...outcome.attempt,
+      routerLog: [...outcome.attempt.routerLog, entry],
+      commands: [...outcome.attempt.commands, entry].slice(-200),
+    });
+    setConfigSync((value) => value + 1);
   }
 
   function observe(ids: ProbeId[], from: 'a' | 'b') {
@@ -163,8 +225,23 @@ export function LabWorkspace({ attempt, scenario, setAttempt, onBack, onReset }:
               {commandGuide(attempt.vendor, scenario.id).map((command) => <code key={command}>{command}</code>)}
             </details>
           </section>
-          <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)} client={client}
-            busy={busy} onClient={setClient} onCommand={runCommand} />
+          <div className="panel-switch" role="group" aria-label="Mode panel kerja">
+            <button type="button" aria-pressed={view === 'terminal'} onClick={() => setView('terminal')}>
+              <TerminalIcon size={16} /> Terminal
+            </button>
+            <button type="button" aria-pressed={view === 'config'} onClick={() => setView('config')}>
+              <SlidersHorizontal size={16} /> Konfigurasi
+            </button>
+          </div>
+          <div className="panel-slot" hidden={view !== 'terminal'}>
+            <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)} client={client}
+              busy={busy} active={view === 'terminal'} onClient={setClient} onCommand={runCommand} />
+          </div>
+          <div className="panel-slot" hidden={view !== 'config'}>
+            <ConfigurationPanel attempt={attempt} vendor={attempt.vendor} busy={busy} device={configDevice}
+              onDevice={setConfigDevice} onApply={applyConfig} onUndo={undoConfig} onClose={() => setView('terminal')}
+              error={configError} syncToken={configSync} />
+          </div>
           <section className="panel topology-panel">
             <div className="panel-title"><h2>Topologi jaringan</h2></div>
             <Topology lan={status.lan} wan={status.wan} />
