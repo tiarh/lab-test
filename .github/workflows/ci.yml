@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      pages_artifact:
+        description: Name of the Pages artifact to upload after verification
+        type: string
+        default: ''
+    outputs:
+      pages_artifact:
+        description: Name of the verified Pages artifact
+        value: ${{ jobs.verify.outputs.pages_artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Checks and staging verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      pages_artifact: ${{ inputs.pages_artifact }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+      - name: Record the built revision
+        run: |
+          node -e 'require("node:fs").writeFileSync("dist/release.json", JSON.stringify({sha: process.env.GITHUB_SHA}) + "\n")'
+      - name: Set up Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run browser tests against the production build
+        run: npm run test:e2e
+      - name: Save test evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save verified Pages artifact
+        if: ${{ inputs.pages_artifact != '' }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          name: ${{ inputs.pages_artifact }}
+          path: dist
+          retention-days: 14
