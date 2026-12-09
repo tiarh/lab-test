@@ -1,0 +1,125 @@
+name: Release to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full SHA of the reviewed main commit
+        required: true
+        type: string
+      review_reference:
+        description: Link or reference to the completed review for this release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-production
+  cancel-in-progress: false
+
+jobs:
+  release_gate:
+    name: Verify release ref and record review
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the reviewed revision
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          REVIEW_REFERENCE: ${{ inputs.review_reference }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release must run on main."
+            exit 1
+          fi
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::The selected commit differs from the reviewed SHA."
+            exit 1
+          fi
+          if [[ ! "$REVIEW_REFERENCE" =~ [^[:space:]] || "$REVIEW_REFERENCE" == *$'\n'* ]]; then
+            echo "::error::Supply a reference to the completed review on one line."
+            exit 1
+          fi
+          {
+            printf 'Commit `%s`\n\n' "$GITHUB_SHA"
+            printf 'Review %s\n' "$REVIEW_REFERENCE"
+          } >> "$GITHUB_STEP_SUMMARY"
+  staging:
+    name: Verify release build
+    needs: release_gate
+    uses: ./.github/workflows/ci.yml
+    with:
+      pages_artifact: github-pages-${{ github.run_attempt }}
+  deploy:
+    name: Deploy the verified artifact
+    needs: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.staging.outputs.pages_artifact }}
+  smoke:
+    name: Verify production revision and lab flow
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PLAYWRIGHT_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Wait for the deployed revision
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs'
+          import { setTimeout } from 'node:timers/promises'
+
+          const revision = process.env.GITHUB_SHA
+          const baseUrl = process.env.PLAYWRIGHT_BASE_URL.replace(/\/?$/, '/')
+          const marker = new URL('release.json', baseUrl)
+          marker.searchParams.set('sha', revision)
+
+          for (let attempt = 0; attempt < 15; attempt += 1) {
+            try {
+              const response = await fetch(marker, { signal: AbortSignal.timeout(10_000) })
+              if (response.ok && (await response.json()).sha === revision) {
+                appendFileSync(process.env.GITHUB_ENV, `PLAYWRIGHT_BASE_URL=${baseUrl}\n`)
+                appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Production ${baseUrl}\n`)
+                process.exit(0)
+              }
+            } catch {
+              // Pages may briefly serve a previous deployment or return HTTP errors.
+            }
+            await setTimeout(5000)
+          }
+          throw new Error('Production did not serve the deployed revision.')
+          NODE
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run browser tests against GitHub Pages
+        run: npm run test:e2e
+      - name: Save production test evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-test-results-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
