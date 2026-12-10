@@ -3,20 +3,18 @@ import { ciscoPrompt, runCisco } from './cisco'
 import { executeClientCommand } from './diagnostics'
 import { huaweiPrompt, runHuawei } from './huawei'
 import { mikrotikPrompt, runMikrotik } from './mikrotik'
-import { type LabState, DIAGNOSIS_ONLY, configurationKey } from './model'
+import type { LabState } from './model'
 
 export {
-  applyNatChange, isReadOnlyIncident, natCapability, previewNatChange,
+  applyNatChange, natCapability, previewNatChange,
 } from './changes'
 export type {
   NatChange, NatChangeCode, NatChangeResult, NatPreview,
 } from './changes'
 export {
-  DIAGNOSIS_ONLY, LAB_ADDRESSES, PORTS, VENDOR_PORTS, configurationKey, createLab, formatCidr, getStatus, grade, probe, probeOutput,
+  LAB_ADDRESSES, PORTS, VENDOR_PORTS, configurationKey, createLab, formatCidr, getStatus, grade, probe, probeOutput,
 } from './model'
 export type { ClientId, GradeOptions, LabState, PortId, ProbeId, ProbeResult, ProbeStatus, ScenarioId, Vendor } from './model'
-export { revealDiagnosis } from './assessment'
-export { migrateLegacyDiagnosticLine } from './legacy-diagnostics'
 export { executeClientCommand } from './diagnostics'
 
 const adapters = {
@@ -45,8 +43,5 @@ export function executeCommand(state: LabState, input: string): CommandResult {
   }
   const candidate = structuredClone(state)
   const lines = adapters[state.vendor].run(candidate, parsed)
-  if (state.scenario === 'upstream' && configurationKey(candidate) !== configurationKey(state)) {
-    return { state, lines: [DIAGNOSIS_ONLY] }
-  }
   return { state: JSON.stringify(candidate) === JSON.stringify(state) ? state : candidate, lines }
 }

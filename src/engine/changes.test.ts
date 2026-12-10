@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DIAGNOSIS_ONLY,
   applyNatChange,
   configurationKey,
   createLab,
   executeCommand,
-  isReadOnlyIncident,
   natCapability,
   previewNatChange,
 } from './index'
@@ -67,7 +65,7 @@ describe('typed NAT changes', () => {
     expect(port.state).toBe(seed)
   })
 
-  it('reports unsupported vendors and read-only incidents without touching state', () => {
+  it('reports unsupported vendors without touching state', () => {
     const cisco = createLab('cisco', 'nat')
     const unsupported = applyNatChange(cisco, { action: 'add', port: 'wan', source: null })
     expect(unsupported.accepted).toBe(false)
@@ -76,14 +74,17 @@ describe('typed NAT changes', () => {
     expect(natCapability('mikrotik')).toBe(true)
     expect(natCapability('cisco')).toBe(false)
     expect(natCapability('huawei')).toBe(false)
+  })
 
+  it('allows the same RouterOS NAT edits during an upstream incident', () => {
     const upstream = createLab('mikrotik', 'upstream')
-    expect(isReadOnlyIncident(upstream)).toBe(true)
-    const readOnly = applyNatChange(upstream, { action: 'add', port: 'wan', source: null })
-    expect(readOnly.accepted).toBe(false)
-    expect(readOnly.code).toBe('read-only')
-    expect(readOnly.detail).toBe(DIAGNOSIS_ONLY)
-    expect(readOnly.state).toBe(upstream)
+    const change = { action: 'add', port: 'wan', source: null } as const
+    expect(previewNatChange(upstream, change).valid).toBe(true)
+    const edited = applyNatChange(upstream, change)
+    expect(edited.accepted).toBe(true)
+    expect(edited.changed).toBe(true)
+    expect(edited.state.nat).toHaveLength(2)
+    expect(upstream.nat).toHaveLength(1)
   })
 
   it('previews canonical changes and diffs without mutating', () => {

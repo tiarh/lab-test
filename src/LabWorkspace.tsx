@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, SlidersHorizontal, Terminal as TerminalIcon, X } from 'lucide-react';
 import { probes, vendors, commandGuide, type Scenario } from './catalog';
 import { getPrompt, getStatus, grade, probe, type NatChange, type ProbeId } from './engine';
-import { commitGuiChange, configurationChanged, undoGuiChange, type Attempt, type Evidence, type TrainingMode } from './session';
+import { commitGuiChange, configurationChanged, recordUnnecessaryChange, undoGuiChange, type Attempt, type Evidence, type TrainingMode } from './session';
 import type { CommandRequest, ConfigureRequest, WorkerResponse } from './worker-protocol';
 import { ConfigurationPanel, type ConfigDevice } from './ConfigurationPanel';
 import { TerminalPanel } from './TerminalPanel';
@@ -91,11 +91,12 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
           return { ...current, [field]: nextLog, commands };
         }
         const changed = configurationChanged(current.state, data.state);
-        return {
+        const next = {
           ...current, state: data.state, [field]: nextLog, commands,
           revision: current.revision + Number(changed),
           completed: current.completed && !changed,
         };
+        return changed ? recordUnnecessaryChange(next, `${request.prompt} ${request.input}`) : next;
       });
       if (data.accepted) setConfigError(undefined);
     };
@@ -166,7 +167,6 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
     const next = escalation && attempt.notes.trim().length < 25
       ? { passed: false, detail: 'Tulis dampak dan bukti gangguan untuk handover ISP sebelum mengirim eskalasi.' }
       : grade(attempt.state, {
-        escalated: escalation,
         evidence: attempt.evidence
           .filter((reading) => reading.revision === attempt.revision && reading.origin === 'router')
           .filter((reading) => reading.id === 'wan-gateway' ? reading.status === 'passed' : reading.status === 'failed')
@@ -181,6 +181,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
   }
 
   function exportTicket() {
+    const unnecessaryChanges = result?.revision === attempt.revision ? attempt.unnecessaryChanges ?? [] : [];
     const body = [
       `${scenario.code} • ${scenario.title}`, `Profil: ${vendor.name} ${vendor.os}`,
       `Status: ${attempt.completed ? 'Selesai' : 'Dalam penanganan'}`, '', 'Bukti pengujian',
@@ -189,6 +190,7 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
         const snapshot = entry.revision === attempt.revision ? 'Terkini' : `Riwayat revisi ${entry.revision}`;
         return `${snapshot} · ${probes.find((item) => item.id === entry.id)?.label} · ${origin} · ${entry.status === 'passed' ? 'LULUS' : 'GAGAL'} · ${entry.rawOutput}`;
       }),
+      ...(unnecessaryChanges.length ? ['', 'Perubahan tidak diperlukan', ...unnecessaryChanges] : []),
       '', 'Handover', attempt.notes.trim(), '', 'Riwayat perintah', ...attempt.commands,
     ].join('\n');
     const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
@@ -301,8 +303,8 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
                 const notes = event.target.value;
                 setAttempt((current) => current ? { ...current, notes } : current);
               }} />
-            <button type="button" className="primary-button full" disabled={busy} onClick={assess}>{scenario.id === 'upstream' ? 'Nilai eskalasi' : 'Periksa penyelesaian'}</button>
-            {result?.revision === attempt.revision && <AssessmentResult result={result} state={attempt.state} />}
+            <button type="button" className="primary-button full" disabled={busy} onClick={assess}>Periksa penyelesaian</button>
+            {result?.revision === attempt.revision && <AssessmentResult result={result} state={attempt.state} unnecessaryChanges={attempt.unnecessaryChanges ?? []} />}
           </section>
         </aside>
       </div>

@@ -86,7 +86,7 @@ describe('worker configure routing', () => {
     expect(session.lastRevision).toBe(1);
   });
 
-  it('returns unsupported and read-only rejections with the original state', () => {
+  it('returns unsupported rejections with the original state', () => {
     const session = createWorkerSession();
     const cisco = createLab('cisco', 'nat');
     const unsupported = handleWorkerRequest(session, {
@@ -96,16 +96,21 @@ describe('worker configure routing', () => {
     expect(unsupported.accepted).toBe(false);
     expect(unsupported.code).toBe('unsupported');
     expect(unsupported.state).toBe(cisco);
+    expect(session.lastRevision).toBe(-1);
+  });
 
-    const upstream = createLab('mikrotik', 'upstream');
-    const readOnly = handleWorkerRequest(session, {
-      kind: 'configure', id: 8, state: upstream, expectedRevision: 0,
+  it.each(['nat', 'upstream'] as const)('applies the same NAT operation on a %s ticket', (scenario) => {
+    const session = createWorkerSession();
+    const state = createLab('mikrotik', scenario);
+    const response = handleWorkerRequest(session, {
+      kind: 'configure', id: 8, state, expectedRevision: 0,
       change: { action: 'add', port: 'wan', source: null },
     });
-    expect(readOnly.accepted).toBe(false);
-    expect(readOnly.code).toBe('read-only');
-    expect(readOnly.state).toBe(upstream);
-    expect(session.lastRevision).toBe(-1);
+    expect(response.accepted).toBe(true);
+    expect(response.changed).toBe(true);
+    expect(response.state.nat.at(-1)).toEqual({ port: 'wan', source: null, acl: null });
+    expect(state.nat).toHaveLength(1);
+    expect(session.lastRevision).toBe(1);
   });
 
   it('does not advance the revision for a no-op configure', () => {

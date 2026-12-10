@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  type LabState, type ScenarioId, type Vendor, DIAGNOSIS_ONLY, LAB_ADDRESSES,
-  createLab, executeClientCommand, executeCommand, getPrompt, getStatus, grade,
-  migrateLegacyDiagnosticLine, probe, revealDiagnosis,
+  type LabState, type ScenarioId, type Vendor, LAB_ADDRESSES,
+  createLab, executeClientCommand, executeCommand, getPrompt, getStatus, grade, probe,
 } from './index'
+import { revealDiagnosis } from './assessment'
+import { migrateLegacyDiagnosticLine } from './legacy-diagnostics'
 
 const vendors: Vendor[] = ['mikrotik', 'cisco', 'huawei']
 const provision: Record<Vendor, string[]> = {
@@ -140,26 +141,31 @@ describe.each(vendors)('%s', (vendor) => {
     expect(grade(complete).passed).toBe(true)
   })
 
-  it('passes upstream by escalation with evidence and a preserved baseline', () => {
+  it('passes upstream escalation with current evidence and a working route even after a config edit', () => {
     const seed = createLab(vendor, 'upstream')
     expect(probe(seed, 'wan-gateway').status).toBe('passed')
     expect(probe(seed, 'router-internet').status).toBe('failed')
-    expect(grade(seed, { escalated: true }).passed).toBe(false)
-    const options = { escalated: true, evidence: ['wan-gateway', 'router-internet'] } as const
+    expect(grade(seed).passed).toBe(false)
+    const options = { evidence: ['wan-gateway', 'router-internet'] } as const
     expect(grade(seed, options).passed).toBe(true)
-    const changed = { ...seed, clientDns: { ...seed.clientDns, a: '192.0.2.53' } }
-    expect(grade(changed, options).passed).toBe(false)
+    const changed = executeClientCommand(seed, 'dns 192.0.2.53').state
+    expect(changed.clientDns.a).toBe('192.0.2.53')
+    expect(grade(changed, options).passed).toBe(true)
+    const noRoute = { ...changed, routes: [] }
+    expect(probe(noRoute, 'wan-gateway').status).toBe('passed')
+    expect(probe(noRoute, 'router-internet').status).toBe('failed')
+    expect(grade(noRoute, options).passed).toBe(false)
   })
 
-  it('blocks router and client mutations atomically on a diagnosis-only ticket', () => {
+  it('keeps router and client config available even when upstream is failing', () => {
     const seed = createLab(vendor, 'upstream')
     const mode = run(seed, shutdown[vendor].slice(0, -1))
-    const rejected = executeCommand(mode, shutdown[vendor].at(-1) ?? '')
-    expect(rejected.state).toBe(mode)
-    expect(rejected.lines).toEqual([DIAGNOSIS_ONLY])
-    expect(probe(rejected.state, 'wan-gateway').status).toBe('passed')
-    expect(executeClientCommand(seed, 'dns 192.0.2.53', 'b').state).toBe(seed)
-    expect(executeCommand(seed, 'client a dns 192.0.2.53').state).toBe(seed)
+    const disabled = executeCommand(mode, shutdown[vendor].at(-1) ?? '')
+    expect(disabled.state.ports.wan.up).toBe(false)
+    expect(probe(disabled.state, 'wan-gateway').status).toBe('failed')
+    expect(seed.ports.wan.up).toBe(true)
+    expect(executeClientCommand(seed, 'dns 192.0.2.53', 'b').state.clientDns.b).toBe('192.0.2.53')
+    expect(executeCommand(seed, 'client a dns 192.0.2.53').state.clientDns.a).toBe('192.0.2.53')
     expect(executeClientCommand(seed, 'ipconfig').lines.join('\n')).toContain(LAB_ADDRESSES.dns)
     if (vendor !== 'mikrotik') expect(getPrompt(mode)).not.toBe(getPrompt(seed))
   })
@@ -245,6 +251,9 @@ describe('raw probe output and assessment explanations', () => {
     expect(migrateLegacyDiagnosticLine('Resolver 198.51.100.54 tidak tersedia di lab.')).toBe('Request timed out.')
     expect(migrateLegacyDiagnosticLine('PC-B> nslookup status.lab.test')).toBe('PC-B> nslookup status.lab.test')
     expect(migrateLegacyDiagnosticLine('DNS: 198.51.100.54')).toBe('DNS: 198.51.100.54')
-    expect(migrateLegacyDiagnosticLine('Tiket ini hanya mengizinkan diagnosis. Rekam bukti dan eskalasi tanpa mengubah konfigurasi.')).toBe(DIAGNOSIS_ONLY)
+    expect(migrateLegacyDiagnosticLine('Tiket ini hanya mengizinkan diagnosis. Rekam bukti dan eskalasi tanpa mengubah konfigurasi.'))
+      .toBe('Perubahan konfigurasi tidak diterapkan.')
+    expect(migrateLegacyDiagnosticLine('Tiket ini hanya mengizinkan pemeriksaan. Perubahan konfigurasi tidak diterapkan.'))
+      .toBe('Perubahan konfigurasi tidak diterapkan.')
   })
 })

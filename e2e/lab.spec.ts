@@ -36,7 +36,7 @@ test('NAT evidence, full recovery, and resume', async ({ page }) => {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const read = db.transaction('attempts').objectStore('attempts').get('current');
+      const read = db.transaction('attempts').objectStore('attempts').get('current-v2');
       read.onsuccess = () => { db.close(); resolve(read.result?.notes); };
       read.onerror = () => { db.close(); reject(read.error); };
     };
@@ -80,12 +80,12 @@ test('DNS repair acts on each simulated PC independently', async ({ page }) => {
 test('escalation accepts evidence collected at the router rather than PC', async ({ page }) => {
   await openLab(page, 'Layanan eksternal tidak merespons');
   await page.getByRole('textbox', { name: 'Catatan handover' }).fill('Dua PC terdampak. Gateway ISP merespons, tujuan eksternal gagal dari router. Mohon tim ISP investigasi.');
-  await page.getByRole('button', { name: 'Nilai eskalasi' }).click();
+  await page.getByRole('button', { name: 'Periksa penyelesaian' }).click();
   await expect(page.getByRole('status')).toContainText('Rekam bukti');
   await page.getByRole('button', { name: 'Uji Gateway ISP · Router → next hop' }).click();
   await page.getByRole('button', { name: 'Uji IP eksternal · Router → tujuan' }).click();
-  await page.getByRole('button', { name: 'Nilai eskalasi' }).click();
-  await expect(page.getByRole('status')).toContainText('Eskalasi ke ISP tepat');
+  await page.getByRole('button', { name: 'Periksa penyelesaian' }).click();
+  await expect(page.getByRole('status')).toContainText('Bukti mendukung eskalasi ke ISP');
 });
 
 test('catalog and workspace fit on a phone viewport', async ({ page }) => {
@@ -111,7 +111,9 @@ test('catalog filters by ticket type and shows the selected profile in the lab',
   await expect(page.getByRole('main')).toBeFocused();
   await expect(page.getByText('LAB-101 · Huawei AR · VRP')).toBeVisible();
   await page.getByRole('button', { name: 'Katalog lab', exact: true }).click();
-  await page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Eskalasi' }).click();
+  await expect(page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Eskalasi' })).toHaveCount(0);
+  await page.getByRole('group', { name: 'Jenis kasus' }).getByRole('button', { name: 'Troubleshooting' }).click();
+  await expect(catalog.getByRole('listitem')).toHaveCount(5);
   await catalog.getByRole('button', { name: 'Buka lab Layanan eksternal tidak merespons' }).click();
   await expect(catalog.getByRole('alert')).toContainText('mengganti percobaan');
   await catalog.getByRole('button', { name: 'Batal' }).click();

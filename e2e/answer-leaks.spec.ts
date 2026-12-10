@@ -29,6 +29,7 @@ const tickets = [
 ] as const;
 
 type Ticket = typeof tickets[number];
+const assessmentCue = /nilai eskalasi|perubahan tidak diperlukan|konfigurasi perangkat hanya-baca|perubahan tidak diizinkan pada tiket ini|tiket ini hanya mengizinkan diagnosis/i;
 
 async function expectNoDiagnosis(surface: Locator, ticket: Ticket) {
   const exposed = await surface.evaluate((element) => {
@@ -41,6 +42,7 @@ async function expectNoDiagnosis(surface: Locator, ticket: Ticket) {
     ].join('\n').replace(/\s+/g, ' ');
   });
   expect(exposed, ticket.code).not.toMatch(ticket.forbidden);
+  expect(exposed, ticket.code).not.toMatch(assessmentCue);
 }
 
 async function openTicket(page: Page, ticket: Ticket) {
@@ -55,9 +57,35 @@ async function openTicket(page: Page, ticket: Ticket) {
 async function command(page: Page, input: string, client = false) {
   const log = page.getByRole('log', { name: 'Output terminal' });
   const field = page.getByRole('textbox', { name: client ? 'Perintah PC' : 'Perintah CLI' });
+  const echoed = async () => (await log.textContent() ?? '').split('\n')
+    .filter((line) => ['>', '#', ']'].some((prompt) => line.endsWith(`${prompt} ${input}`))).length;
+  const before = await echoed();
   await field.fill(input);
   await field.press('Enter');
-  await expect(log).toContainText(`> ${input}`);
+  await expect.poll(echoed).toBeGreaterThan(before);
+}
+
+async function observeBeforeAssessment(page: Page, ticket: Ticket, cliPrefix: string) {
+  await expect(page.getByRole('button', { name: 'Mode NOC', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Periksa penyelesaian', exact: true })).toBeVisible();
+  await expect(page.getByText('Petunjuk bertahap', { exact: true })).toHaveCount(0);
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
+
+  await page.getByRole('button', { name: 'Jalankan semua probe' }).click();
+  await expect(page.getByLabel('Gagal', { exact: true }).first()).toBeVisible();
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
+
+  await command(page, '?');
+  const routerField = page.getByRole('textbox', { name: 'Perintah CLI' });
+  await routerField.fill(cliPrefix);
+  await routerField.press('Tab');
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
+  await page.getByRole('group', { name: 'Perangkat terminal' }).getByRole('button', { name: 'PC A', exact: true }).click();
+  await command(page, 'help', true);
+  await command(page, 'nslookup status.lab.test', true);
+  await command(page, 'curl status.lab.test', true);
+  await command(page, 'ping status.lab.test', true);
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
 }
 
 async function checkHandover(page: Page, ticket: Ticket) {
@@ -69,44 +97,67 @@ async function checkHandover(page: Page, ticket: Ticket) {
   expect(contents).toContain(ticket.title);
   expect(contents).toContain('Bukti pengujian');
   expect(contents).not.toMatch(ticket.forbidden);
+  expect(contents).not.toMatch(assessmentCue);
 }
 
-async function storedAttempt(page: Page) {
-  return page.evaluate(() => new Promise<{ key: string; notes: string; evidence: unknown[] } | undefined>((resolve, reject) => {
+type StoredAttempt = {
+  version: number;
+  key: string;
+  notes: string;
+  evidence: unknown[];
+  revision: number;
+  clientLog: string[];
+  routerLog: string[];
+  checkpoints?: unknown[];
+};
+
+async function storedAttempt(page: Page, slot = 'current-v2') {
+  return page.evaluate((key) => new Promise<StoredAttempt | undefined>((resolve, reject) => {
     const request = indexedDB.open('lab-noc', 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const read = db.transaction('attempts').objectStore('attempts').get('current');
+      const read = db.transaction('attempts').objectStore('attempts').get(key);
       read.onsuccess = () => { db.close(); resolve(read.result); };
       read.onerror = () => { db.close(); reject(read.error); };
     };
-  }));
+  }), slot);
+}
+
+async function writeStoredAttempt(
+  page: Page,
+  { from, to, patch, removeSource = false, removeCheckpoints = false }:
+  { from: string; to: string; patch: Partial<StoredAttempt>; removeSource?: boolean; removeCheckpoints?: boolean },
+) {
+  await page.evaluate((edit) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('lab-noc', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('attempts', 'readwrite');
+      const store = transaction.objectStore('attempts');
+      const read = store.get(edit.from);
+      read.onsuccess = () => {
+        if (!read.result) { transaction.abort(); return; }
+        const attempt = { ...read.result, ...edit.patch } as StoredAttempt;
+        if (edit.removeCheckpoints) delete attempt.checkpoints;
+        store.put(attempt, edit.to);
+        if (edit.removeSource) store.delete(edit.from);
+      };
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onabort = transaction.onerror = () => {
+        db.close();
+        reject(transaction.error ?? new Error(`Cannot seed attempt at ${edit.to}.`));
+      };
+    };
+  }), { from, to, patch, removeSource, removeCheckpoints });
 }
 
 for (const ticket of tickets) {
   test(`${ticket.code} keeps the answer out of the in-progress surfaces and resumed session`, async ({ page }) => {
     await page.goto('./');
     await openTicket(page, ticket);
-    await expect(page.getByRole('button', { name: 'Mode NOC', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Petunjuk bertahap', { exact: true })).toHaveCount(0);
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
-
-    await page.getByRole('button', { name: 'Jalankan semua probe' }).click();
-    await expect(page.getByLabel('Gagal', { exact: true }).first()).toBeVisible();
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
-
-    await command(page, '?');
-    const routerField = page.getByRole('textbox', { name: 'Perintah CLI' });
-    await routerField.fill('/ip');
-    await routerField.press('Tab');
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
-    await page.getByRole('group', { name: 'Perangkat terminal' }).getByRole('button', { name: 'PC A', exact: true }).click();
-    await command(page, 'help', true);
-    await command(page, 'nslookup status.lab.test', true);
-    await command(page, 'curl status.lab.test', true);
-    await command(page, 'ping status.lab.test', true);
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
+    await observeBeforeAssessment(page, ticket, '/ip');
 
     await page.getByRole('button', { name: 'Konfigurasi', exact: true }).click();
     await expect(page.getByRole('table', { name: 'Daftar aturan NAT' })).toBeVisible();
@@ -140,21 +191,35 @@ for (const ticket of tickets) {
   });
 }
 
-for (const vendor of ['Cisco', 'Huawei']) {
-  test(`${vendor} NAT ticket has scenario-neutral help, probes, and configuration fallback`, async ({ page }) => {
-    const ticket = tickets[1];
-    await page.goto('./');
-    await page.getByRole('button', { name: vendor, exact: true }).click();
-    await openTicket(page, ticket);
-    await expect(page.getByText('Petunjuk bertahap', { exact: true })).toHaveCount(0);
-    await command(page, '?');
-    await page.getByRole('button', { name: 'Jalankan semua probe' }).click();
-    await expect(page.getByText(/request timed out|100% packet loss/i).first()).toBeVisible();
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
-    await page.getByRole('button', { name: 'Konfigurasi', exact: true }).click();
-    await expect(page.getByText('Panel penyuntingan belum tersedia untuk profil ini.')).toBeVisible();
-    await expectNoDiagnosis(page.getByRole('main'), ticket);
-  });
+const alternateVendors = [
+  { name: 'Cisco', cliPrefix: 'show', route: ['enable', 'configure terminal', 'ip route 192.0.2.0 255.255.255.0 203.0.113.1', 'do show ip route'] },
+  { name: 'Huawei', cliPrefix: 'display', route: ['system-view', 'ip route-static 192.0.2.0 255.255.255.0 203.0.113.1', 'display ip routing-table'] },
+] as const;
+
+for (const vendor of alternateVendors) {
+  for (const ticket of tickets) {
+    test(`${vendor.name} ${ticket.code} uses scenario-neutral help, probes, and configuration`, async ({ page }) => {
+      await page.goto('./');
+      await page.getByRole('button', { name: vendor.name, exact: true }).click();
+      await openTicket(page, ticket);
+      await observeBeforeAssessment(page, ticket, vendor.cliPrefix);
+      await page.getByRole('button', { name: 'Konfigurasi', exact: true }).click();
+      await expect(page.getByText('Panel penyuntingan belum tersedia untuk profil ini.')).toBeVisible();
+      await expectNoDiagnosis(page.getByRole('main'), ticket);
+      await page.getByRole('group', { name: 'Perangkat konfigurasi' }).getByRole('button', { name: 'PC A', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Ringkasan PC A' })).toBeVisible();
+      await expectNoDiagnosis(page.getByRole('main'), ticket);
+
+      if (ticket.code === 'INC-1083') {
+        await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+        await page.getByRole('group', { name: 'Perangkat terminal' }).getByRole('button', { name: 'Router CLI', exact: true }).click();
+        for (const commandText of vendor.route) await command(page, commandText);
+        const lines = (await page.getByRole('log').textContent() ?? '').split('\n');
+        expect(lines.some((line) => /192\.0\.2\.0\/24.*203\.0\.113\.1/.test(line))).toBe(true);
+        await expectNoDiagnosis(page.getByRole('main'), ticket);
+      }
+    });
+  }
 }
 
 test('NOC mode shows raw failures and reveals the cause only in the assessment', async ({ page }) => {
@@ -205,30 +270,16 @@ test('opening a v1 attempt neutralizes saved probe and CLI explanations', async 
   await openTicket(page, ticket);
   await page.getByRole('textbox', { name: 'Catatan handover' }).fill(notes);
   await expect.poll(async () => (await storedAttempt(page))?.notes).toBe(notes);
-  const key = (await storedAttempt(page))?.key;
-  await page.evaluate((detail) => new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open('lab-noc', 1);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const transaction = db.transaction('attempts', 'readwrite');
-      const store = transaction.objectStore('attempts');
-      const read = store.get('current');
-      read.onsuccess = () => {
-        const attempt = read.result;
-        attempt.version = 1;
-        delete attempt.checkpoints;
-        attempt.evidence = [
-          { id: 'client-internet', origin: 'a', revision: attempt.revision, ok: false, detail },
-        ];
-        attempt.clientLog = ['PC-A> curl status.lab.test', detail, 'PC-A> ping status.lab.test', `DNS: ${detail}`];
-        attempt.routerLog = ['[admin@MikroTik] > client a nslookup status.lab.test', detail];
-        store.put(attempt, 'current');
-      };
-      transaction.oncomplete = () => { db.close(); resolve(); };
-      transaction.onerror = () => { db.close(); reject(transaction.error); };
-    };
-  }), legacyDetail);
+  const saved = await storedAttempt(page);
+  await writeStoredAttempt(page, {
+    from: 'current-v2', to: 'current', removeSource: true, removeCheckpoints: true,
+    patch: {
+      version: 1,
+      evidence: [{ id: 'client-internet', origin: 'a', revision: saved?.revision, ok: false, detail: legacyDetail }],
+      clientLog: ['PC-A> curl status.lab.test', legacyDetail, 'PC-A> ping status.lab.test', `DNS: ${legacyDetail}`],
+      routerLog: ['[admin@MikroTik] > client a nslookup status.lab.test', legacyDetail],
+    },
+  });
 
   await page.reload();
   await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();
@@ -243,5 +294,37 @@ test('opening a v1 attempt neutralizes saved probe and CLI explanations', async 
   await expect.poll(async () => (await storedAttempt(page))?.evidence[0]).toMatchObject({
     id: 'client-internet', origin: 'a', status: 'failed', rawOutput: expect.any(String),
   });
-  expect((await storedAttempt(page))?.key).toBe(key);
+  expect((await storedAttempt(page))?.key).toBe(saved?.key);
+  expect(await storedAttempt(page, 'current')).toMatchObject({
+    version: 1, key: saved?.key, notes, evidence: [{ detail: legacyDetail }],
+  });
+
+  await writeStoredAttempt(page, {
+    from: 'current', to: 'current', patch: { key: 'legacy-build-attempt', notes: 'Catatan baru dari versi lama.' },
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();
+  await expect(page.getByRole('textbox', { name: 'Catatan handover' })).toHaveValue(notes);
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
+  expect((await storedAttempt(page))?.key).toBe(saved?.key);
+  expect(await storedAttempt(page, 'current')).toMatchObject({
+    version: 1, key: 'legacy-build-attempt', notes: 'Catatan baru dari versi lama.',
+  });
+});
+
+test('an existing v2 attempt in the previous slot moves forward intact', async ({ page }) => {
+  const ticket = tickets[1];
+  const notes = 'Percobaan v2 dari versi awal refactor.';
+  await page.goto('./');
+  await openTicket(page, ticket);
+  await page.getByRole('textbox', { name: 'Catatan handover' }).fill(notes);
+  await expect.poll(async () => (await storedAttempt(page))?.notes).toBe(notes);
+  const key = (await storedAttempt(page))?.key;
+  await writeStoredAttempt(page, { from: 'current-v2', to: 'current', removeSource: true, patch: {} });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Lanjutkan sesi' }).click();
+  await expect(page.getByRole('textbox', { name: 'Catatan handover' })).toHaveValue(notes);
+  await expectNoDiagnosis(page.getByRole('main'), ticket);
+  await expect.poll(() => storedAttempt(page)).toMatchObject({ version: 2, key, notes });
 });

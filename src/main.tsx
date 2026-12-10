@@ -9,7 +9,7 @@ import './styles.css';
 type Page = 'catalog' | 'curriculum' | 'workspace';
 const LabWorkspace = lazy(async () => ({ default: (await import('./LabWorkspace')).LabWorkspace }));
 
-const filters = ['Semua kasus', 'Provisioning', 'Troubleshooting', 'Eskalasi'] as const;
+const filters = ['Semua kasus', 'Provisioning', 'Troubleshooting'] as const;
 const curriculum = [
   { title: 'Operasi NOC', note: 'Alpha tersedia', subjects: 'Provisioning WAN statis, interface, default route, NAT, DNS, dan eskalasi upstream.' },
   { title: 'CCNA 200-301', note: 'Direncanakan', subjects: 'Dual-stack, switching, OSPF, akses, layanan, monitoring, dan otomasi.' },

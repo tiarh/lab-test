@@ -1,5 +1,5 @@
 import { command, type CommandResult } from './configuration'
-import { type ClientId, type LabState, DIAGNOSIS_ONLY, LAB_ADDRESSES, canPing, ipv4, probe, validWanRoute } from './model'
+import { type ClientId, type LabState, LAB_ADDRESSES, canPing, ipv4, probe, validWanRoute } from './model'
 
 export function pingLines(state: LabState, destination: string, client?: ClientId, count = 1): string[] {
   if (destination !== LAB_ADDRESSES.domain && ipv4(destination) === null) {
@@ -76,9 +76,6 @@ export function executeClientCommand(state: LabState, input: string, client: Cli
   if (action === 'dns') {
     if (ipv4(target) === null) {
       return { state, lines: ['Alamat IPv4 resolver tidak valid.'] }
-    }
-    if (state.scenario === 'upstream' && target !== state.clientDns[client]) {
-      return { state, lines: [DIAGNOSIS_ONLY] }
     }
     return { state: { ...state, clientDns: { ...state.clientDns, [client]: target } }, lines: [`DNS PC ${client.toUpperCase()}: ${target}`] }
   }

@@ -1,6 +1,6 @@
 import { ArrowLeft, Monitor, Router } from 'lucide-react';
 import {
-  LAB_ADDRESSES, isReadOnlyIncident, natCapability, probe,
+  LAB_ADDRESSES, natCapability, probe,
   type NatChange, type Vendor,
 } from './engine';
 import type { Attempt } from './session';
@@ -24,7 +24,6 @@ type Props = {
 export function ConfigurationPanel({
   attempt, vendor, busy, device, onDevice, onApply, onUndo, onClose, error, syncToken,
 }: Props) {
-  const readOnly = isReadOnlyIncident(attempt.state);
   const supported = natCapability(vendor);
 
   const client = device === 'a' ? 'a' : 'b';
@@ -50,7 +49,7 @@ export function ConfigurationPanel({
       </div>
       {device === 'router' ? (
         supported ? (
-          <MikrotikWinbox attempt={attempt} vendor={vendor} busy={busy} readOnly={readOnly} onApply={onApply} onUndo={onUndo}
+          <MikrotikWinbox attempt={attempt} vendor={vendor} busy={busy} onApply={onApply} onUndo={onUndo}
             error={error} syncToken={syncToken} />
         ) : (
           <div className="panel config-panel">

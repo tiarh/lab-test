@@ -1,4 +1,4 @@
-import { DIAGNOSIS_ONLY, ipv4, probeOutput } from './model'
+import { ipv4, probeOutput } from './model'
 
 // Attempts from before Phase 1 stored generated probe explanations in terminal logs.
 const legacyFailures = new Set([
@@ -14,8 +14,9 @@ const legacyFailures = new Set([
 ])
 
 export function migrateLegacyDiagnosticLine(line: string): string {
-  if (line === 'Tiket ini hanya mengizinkan diagnosis. Rekam bukti dan eskalasi tanpa mengubah konfigurasi.') {
-    return DIAGNOSIS_ONLY
+  if (line === 'Tiket ini hanya mengizinkan diagnosis. Rekam bukti dan eskalasi tanpa mengubah konfigurasi.' ||
+    line === 'Tiket ini hanya mengizinkan pemeriksaan. Perubahan konfigurasi tidak diterapkan.') {
+    return 'Perubahan konfigurasi tidak diterapkan.'
   }
   const dns = line.startsWith('DNS: ')
   const message = dns ? line.slice(5) : line

@@ -14,7 +14,7 @@ export type Scenario = {
   brief: string;
   checks: string[];
   hints: string[];
-  mode: 'Provisioning' | 'Troubleshooting' | 'Eskalasi';
+  mode: 'Provisioning' | 'Troubleshooting';
   minutes: number;
 };
 
@@ -55,9 +55,9 @@ export const scenarios: Scenario[] = [
     hints: ['Ulangi uji IP dan nama dari PC yang sama.', 'Bandingkan hasil PC A dan PC B dengan denah alamat.'],
   },
   {
-    id: 'upstream', code: 'INC-1083', title: 'Layanan eksternal tidak merespons', mode: 'Eskalasi', minutes: 15,
-    summary: 'Pelanggan melaporkan tujuan eksternal tidak merespons. Tiket ini hanya mengizinkan pemeriksaan.',
-    brief: 'Pelanggan melapor akses layanan putus. Tentukan cakupan gangguan dan siapkan catatan tindak lanjut. Konfigurasi perangkat hanya-baca untuk tiket ini.',
+    id: 'upstream', code: 'INC-1083', title: 'Layanan eksternal tidak merespons', mode: 'Troubleshooting', minutes: 15,
+    summary: 'Pelanggan melaporkan tujuan eksternal tidak merespons.',
+    brief: 'Pelanggan melapor akses layanan putus. Tentukan cakupan gangguan dan siapkan catatan tindak lanjut.',
     checks: ['Rekam hasil uji gateway dan tujuan dari router.', 'Catat dampak, hasil probe, dan tindak lanjut yang disarankan.'],
     hints: ['Mulai dari titik uji terdekat dengan pelanggan.', 'Catat hop terakhir yang merespons dan tujuan yang tidak merespons.'],
   },

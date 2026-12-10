@@ -50,7 +50,6 @@ export interface LabState {
 export const PORTS: PortId[] = ['wan', 'lan']
 export const CLIENTS: ClientId[] = ['a', 'b']
 export const DEFAULT_ROUTE: Cidr = { ip: '0.0.0.0', prefix: 0 }
-export const DIAGNOSIS_ONLY = 'Tiket ini hanya mengizinkan pemeriksaan. Perubahan konfigurasi tidak diterapkan.'
 
 export function configurationKey({ ports, routes, nat, acl, clientDns }: LabState): string {
   return JSON.stringify({ ports, routes, nat, acl, clientDns })
@@ -286,23 +285,17 @@ export function getStatus(state: LabState) {
 }
 
 export interface GradeOptions {
-  escalated?: boolean
   evidence?: readonly ProbeId[]
 }
 
 export function grade(state: LabState, options: GradeOptions = {}): { passed: boolean; detail: string } {
   if (state.scenario === 'upstream') {
-    const baseline = createLab(state.vendor, 'upstream')
     const complete = options.evidence?.includes('wan-gateway') && options.evidence.includes('router-internet')
-    if (configurationKey(state) !== configurationKey(baseline)) {
-      return { passed: false, detail: 'Pulihkan konfigurasi awal router dan PC sebelum eskalasi.' }
-    }
-    if (!complete || !probePassed(state, 'wan-gateway', 'a') || probePassed(state, 'router-internet', 'a')) {
+    if (!complete || !probePassed(state, 'wan-gateway', 'a') ||
+      !validWanRoute(state, LAB_ADDRESSES.web) || probePassed(state, 'router-internet', 'a')) {
       return { passed: false, detail: 'Rekam bukti pengujian gateway WAN dan tujuan internet dari router.' }
     }
-    return options.escalated
-      ? { passed: true, detail: 'Lulus. Eskalasi ke ISP tepat.' }
-      : { passed: false, detail: 'Bukti cukup. Pilih eskalasi ke ISP dan lengkapi handover.' }
+    return { passed: true, detail: 'Lulus. Bukti mendukung eskalasi ke ISP.' }
   }
   if (state.scenario === 'provision') {
     const lan = state.ports.lan.address

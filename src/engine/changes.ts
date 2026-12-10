@@ -1,6 +1,6 @@
 import {
   type Cidr, type LabState, type NatRule, type PortId, type Vendor,
-  DIAGNOSIS_ONLY, PORTS, formatCidr, network, parseCidr,
+  PORTS, formatCidr, network, parseCidr,
 } from './model'
 
 export type NatChange =
@@ -8,7 +8,7 @@ export type NatChange =
   | { action: 'set'; index: number; port?: PortId; source?: string | null }
   | { action: 'remove'; index: number }
 
-export type NatChangeCode = 'read-only' | 'unsupported' | 'invalid' | 'failed'
+export type NatChangeCode = 'unsupported' | 'invalid' | 'failed'
 
 export interface NatPreview {
   valid: boolean
@@ -33,10 +33,6 @@ const INVALID_INDEX = 'Indeks aturan NAT tidak valid.'
 const UNKNOWN_CHANGE = 'Perubahan NAT tidak dikenal.'
 const FAILED = 'Perubahan NAT gagal diterapkan. Konfigurasi tidak berubah.'
 const UNSUPPORTED = 'Konfigurasi NAT terstruktur baru tersedia untuk RouterOS. Gunakan CLI untuk profil ini.'
-
-export function isReadOnlyIncident(state: LabState): boolean {
-  return state.scenario === 'upstream'
-}
 
 export function natCapability(vendor: Vendor): boolean {
   return vendor === 'mikrotik'
@@ -73,9 +69,6 @@ function invalid(detail: string, before: NatRule[]): Evaluation {
 
 function evaluateNatChange(state: LabState, change: NatChange): Evaluation {
   const before = state.nat
-  if (isReadOnlyIncident(state)) {
-    return { ok: false, code: 'read-only', detail: DIAGNOSIS_ONLY, before }
-  }
   if (!natCapability(state.vendor)) {
     return { ok: false, code: 'unsupported', detail: UNSUPPORTED, before }
   }

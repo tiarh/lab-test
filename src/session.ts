@@ -1,8 +1,9 @@
 import {
-  configurationKey, createLab, getStatus, migrateLegacyDiagnosticLine, probeOutput,
+  configurationKey, createLab, getStatus, probeOutput,
   type LabState, type ProbeId, type ProbeResult, type ScenarioId, type Vendor,
 } from './engine';
 import { findScenario, isVendor, probes } from './catalog';
+import { migrateLegacyDiagnosticLine } from './engine/legacy-diagnostics';
 
 export type Evidence = {
   id: ProbeId;
@@ -32,11 +33,13 @@ export type Attempt = {
   notes: string;
   completed: boolean;
   checkpoints?: Checkpoint[];
+  unnecessaryChanges?: string[];
 };
 
 const database = 'lab-noc';
 const store = 'attempts';
-const activeKey = 'current';
+const legacyKey = 'current';
+const activeKey = 'current-v2';
 const checkpointLimit = 10;
 const trainingModeKey = 'lab-noc-training-mode';
 
@@ -71,6 +74,11 @@ export function configurationChanged(previous: LabState, current: LabState) {
   return configurationKey(previous) !== configurationKey(current);
 }
 
+export function recordUnnecessaryChange(attempt: Attempt, label: string): Attempt {
+  if (attempt.scenario !== 'upstream') return attempt;
+  return { ...attempt, unnecessaryChanges: [...(attempt.unnecessaryChanges ?? []), label].slice(-200) };
+}
+
 export function commitGuiChange(attempt: Attempt, nextState: LabState, label: string): Attempt {
   if (configurationKey(attempt.state) === configurationKey(nextState)) {
     return attempt;
@@ -82,13 +90,13 @@ export function commitGuiChange(attempt: Attempt, nextState: LabState, label: st
     label,
     appliedKey: configurationKey(nextState),
   };
-  return {
+  return recordUnnecessaryChange({
     ...attempt,
     state: nextState,
     revision: attempt.revision + 1,
     completed: attempt.completed ? false : attempt.completed,
     checkpoints: [...(attempt.checkpoints ?? []), checkpoint].slice(-checkpointLimit),
-  };
+  }, label);
 }
 
 export type UndoGuiResult =
@@ -201,6 +209,9 @@ export function normalizeAttempt(value: unknown): Attempt | undefined {
     notes: candidate.notes,
     completed: candidate.completed,
     checkpoints: sanitizeCheckpoints(candidate.checkpoints, candidate.vendor, candidate.scenario as ScenarioId),
+    ...(Array.isArray(candidate.unnecessaryChanges) && {
+      unnecessaryChanges: candidate.unnecessaryChanges.filter((label): label is string => typeof label === 'string').slice(-200),
+    }),
   };
 }
 
@@ -219,12 +230,25 @@ function openDatabase() {
 
 export async function loadAttempt() {
   const db = await openDatabase();
-  const value = await new Promise<unknown>((resolve, reject) => {
-    const request = db.transaction(store).objectStore(store).get(activeKey);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+  return new Promise<Attempt | undefined>((resolve, reject) => {
+    const transaction = db.transaction(store, 'readwrite');
+    transaction.onerror = transaction.onabort = () => reject(transaction.error);
+    const attempts = transaction.objectStore(store);
+    let attempt: Attempt | undefined;
+    transaction.oncomplete = () => resolve(attempt);
+    const current = attempts.get(activeKey);
+    current.onsuccess = () => {
+      if (current.result !== undefined) {
+        attempt = normalizeAttempt(current.result);
+        return;
+      }
+      const previous = attempts.get(legacyKey);
+      previous.onsuccess = () => {
+        attempt = normalizeAttempt(previous.result);
+        if (attempt) attempts.put(attempt, activeKey);
+      };
+    };
   });
-  return normalizeAttempt(value);
 }
 
 export async function saveAttempt(attempt: Attempt) {

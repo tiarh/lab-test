@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { configurationKey, createLab, probeOutput, type LabState } from './engine';
 import {
-  commitGuiChange, makeAttempt, normalizeAttempt, undoGuiChange,
+  commitGuiChange, makeAttempt, normalizeAttempt, recordUnnecessaryChange, undoGuiChange,
   type Attempt,
 } from './session';
 
@@ -74,6 +74,20 @@ describe('attempt normalization', () => {
 });
 
 describe('GUI checkpoints', () => {
+  it('preserves upstream edit evidence after undo and serialization', () => {
+    const attempt = makeAttempt('mikrotik', 'upstream');
+    const edited = commitGuiChange(attempt, { ...attempt.state, nat: [] }, 'Hapus aturan NAT');
+    const undone = undoGuiChange(edited);
+    expect(undone.ok).toBe(true);
+    const normalized = normalizeAttempt(JSON.parse(JSON.stringify(undone.attempt)));
+    expect(normalized?.state).toEqual(attempt.state);
+    expect(normalized?.unnecessaryChanges).toEqual(['Hapus aturan NAT']);
+    expect(recordUnnecessaryChange(normalized!, 'CLI: tambah rute').unnecessaryChanges)
+      .toEqual(['Hapus aturan NAT', 'CLI: tambah rute']);
+    const normal = makeAttempt('mikrotik', 'nat');
+    expect(recordUnnecessaryChange(normal, 'Perbaiki NAT')).toBe(normal);
+  });
+
   it('captures the pre-edit state and applied key on commit', () => {
     const attempt = makeAttempt('mikrotik', 'nat');
     const before = attempt.state;

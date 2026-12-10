@@ -287,7 +287,8 @@ details code { display: inline-block; max-width: 100%; background: #edf2ec; marg
 .assessment { margin-top: 10px; background: #f6ebe4; color: #783c2d; }
 .assessment.passed { background: var(--accent-surface); color: var(--accent); }
 .assessment-result h3 { margin: 12px 0 5px; font-size: .9rem; }
-.assessment-result > p:last-child { font-size: .85rem; line-height: 1.54; color: var(--muted); }
+.assessment-result > p:not(.assessment), .assessment-result > ul { font-size: .85rem; line-height: 1.54; color: var(--muted); }
+.assessment-result > ul { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
 .training-modes { width: fit-content; }
 .training-hints { margin-top: 10px; }
 .training-hints ol { margin: 8px 0; padding-left: 20px; }

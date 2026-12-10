@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 
 async function openNat(page: Page) {
@@ -29,7 +30,7 @@ async function stripCheckpoints(page: Page) {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const read = db.transaction('attempts').objectStore('attempts').get('current');
+      const read = db.transaction('attempts').objectStore('attempts').get('current-v2');
       read.onsuccess = () => { db.close(); resolve(!!read.result); };
       read.onerror = () => { db.close(); reject(read.error); };
     };
@@ -41,11 +42,13 @@ async function stripCheckpoints(page: Page) {
       const db = request.result;
       const transaction = db.transaction('attempts', 'readwrite');
       const store = transaction.objectStore('attempts');
-      const read = store.get('current');
+      const read = store.get('current-v2');
       read.onsuccess = () => {
         const attempt = read.result;
+        attempt.version = 1;
         delete attempt.checkpoints;
         store.put(attempt, 'current');
+        store.delete('current-v2');
       };
       transaction.oncomplete = () => { db.close(); resolve(); };
       transaction.onerror = () => { db.close(); reject(transaction.error); };
@@ -117,13 +120,36 @@ test('a stale draft is blocked and reload recovers', async ({ page }) => {
   await expect(source).toHaveValue('192.168.10.0/24');
 });
 
-test('read-only upstream incident rejects GUI writes', async ({ page }) => {
+async function downloadHandover(page: Page) {
+  const started = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Ekspor handover' }).click();
+  return readFile(await (await started).path(), 'utf8');
+}
+
+test('INC-1083 accepts GUI changes and assesses them only after verification', async ({ page }) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'MikroTik', exact: true }).click();
   await page.getByRole('button', { name: 'Buka lab Layanan eksternal tidak merespons' }).click();
   await openConfiguration(page);
-  await expect(page.getByRole('status')).toContainText('Perubahan tidak diizinkan pada tiket ini.');
-  await expect(page.getByRole('button', { name: 'Terapkan', exact: true })).toBeDisabled();
+  const source = page.getByLabel('Sumber subnet');
+  const unnecessarySubnet = '192.168.30.0/24';
+  await source.fill(unnecessarySubnet);
+  const apply = page.getByRole('button', { name: 'Terapkan', exact: true });
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(page.getByRole('table', { name: 'Daftar aturan NAT' })).toContainText(unnecessarySubnet);
+  await expect(page.getByRole('button', { name: 'Nilai eskalasi' })).toHaveCount(0);
+  await expect(page.getByText(/perubahan tidak diperlukan|perubahan tidak diizinkan pada tiket ini/i)).toHaveCount(0);
+  expect(await downloadHandover(page)).not.toMatch(/perubahan tidak diperlukan/i);
+
+  await page.getByRole('textbox', { name: 'Catatan handover' }).fill('Dua PC terdampak. Catatan pemeriksaan untuk operator berikutnya.');
+  await page.getByRole('button', { name: 'Jalankan semua probe' }).click();
+  await page.getByRole('button', { name: 'Periksa penyelesaian' }).click();
+  const assessment = page.getByRole('region', { name: 'Pembahasan' });
+  await expect(assessment.getByRole('heading', { name: 'Perubahan tidak diperlukan' })).toBeVisible();
+  await expect(assessment.getByRole('listitem')).toContainText(unnecessarySubnet);
+  const exported = await downloadHandover(page);
+  expect(exported).toMatch(/Perubahan tidak diperlukan\r?\n[^\r\n]*192\.168\.30\.0\/24/);
 });
 
 test('keyboard-only users can apply and return to the terminal', async ({ page }) => {
