@@ -99,7 +99,7 @@ export function MikrotikWinbox({
     ? { action: 'add', port: draft.port, source: draft.source.trim() === '' ? null : draft.source }
     : { action: 'set', index: draft.index, port: draft.port, source: draft.source };
   const preview = previewNatChange(attempt.state, change);
-  const validationError = preview.valid ? undefined : preview.errors[0];
+  const validationError = preview.errors[0];
   const dirty = draft.mode === 'add' || draft.port !== draft.basePort || draft.source !== draft.baseSource;
   const canApply = !stale && dirty && preview.valid && !busy;
   const canRemove = draft.mode === 'edit' && !!rule && !stale && !busy;
@@ -116,7 +116,7 @@ export function MikrotikWinbox({
   }
 
   function addRule() {
-    if (stale) return;
+    if (stale || busy) return;
     setDraft({
       mode: 'add', index: -1, port: 'wan', source: '',
       basePort: 'wan', baseSource: '', baseRevision: attempt.revision,
@@ -216,7 +216,7 @@ export function MikrotikWinbox({
                 <input id="config-source" value={draft.source} disabled={busy}
                   aria-invalid={!!validationError}
                   aria-describedby={validationError ? 'config-source-error' : undefined}
-                  autoComplete="off" spellCheck={false} placeholder="192.168.10.0/24"
+                  autoComplete="off" spellCheck={false} placeholder="Alamat IPv4/prefix"
                   onChange={(event) => setDraft((current) => ({ ...current, source: event.target.value }))} />
                 {validationError && <p id="config-source-error" className="field-error" role="alert">{validationError}</p>}
               </div>
@@ -251,7 +251,7 @@ export function MikrotikWinbox({
         <span className="winbox-controls" aria-hidden="true"><i /><i /><i /></span>
       </div>
       <div className="winbox-toolbar">
-        <button type="button" className="winbox-tool" onClick={addRule} disabled={!!stale || busy}>
+        <button type="button" className="winbox-tool" onClick={addRule} disabled={stale || busy}>
           <Plus size={15} /> Tambah
         </button>
         <button type="button" className="winbox-tool" onClick={removeRule} disabled={!canRemove}>
@@ -295,7 +295,7 @@ export function MikrotikWinbox({
               </thead>
               <tbody>
                 {attempt.state.nat.length === 0 ? (
-                  <tr><td colSpan={5} className="winbox-empty">Belum ada aturan NAT. Gunakan Tambah.</td></tr>
+                  <tr><td colSpan={5} className="winbox-empty">Belum ada aturan NAT.</td></tr>
                 ) : attempt.state.nat.map((item, index) => {
                   const selected = draft.mode === 'edit' && draft.index === index;
                   return (
@@ -314,7 +314,7 @@ export function MikrotikWinbox({
           </div>
           {!dialogOpen && sessionNotices}
           <p className="winbox-hint">
-            Klik baris untuk membuka properti. Perubahan diterapkan eksplisit lewat tombol Terapkan.
+            Klik baris untuk membuka properti.
           </p>
           {dialogOpen && dialog}
         </div>

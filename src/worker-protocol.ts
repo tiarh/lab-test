@@ -4,7 +4,7 @@ import {
 } from './engine';
 
 export type WorkerRequestKind = 'command' | 'configure';
-export type WorkerErrorCode = 'stale' | 'read-only' | 'unsupported' | 'invalid' | 'failed';
+export type WorkerErrorCode = 'stale' | 'unsupported' | 'invalid' | 'failed';
 
 export interface CommandRequest {
   kind: 'command';

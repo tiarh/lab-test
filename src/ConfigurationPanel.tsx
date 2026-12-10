@@ -1,6 +1,6 @@
 import { ArrowLeft, Monitor, Router } from 'lucide-react';
 import {
-  DIAGNOSIS_ONLY, LAB_ADDRESSES, isReadOnlyIncident, natCapability, probe,
+  LAB_ADDRESSES, natCapability, probe,
   type NatChange, type Vendor,
 } from './engine';
 import type { Attempt } from './session';
@@ -24,18 +24,10 @@ type Props = {
 export function ConfigurationPanel({
   attempt, vendor, busy, device, onDevice, onApply, onUndo, onClose, error, syncToken,
 }: Props) {
-  const readOnly = isReadOnlyIncident(attempt.state);
   const supported = natCapability(vendor);
-  const scenarioReady = attempt.scenario === 'nat';
-  const editable = supported && scenarioReady && !readOnly;
-
-  let unavailable: string | undefined;
-  if (readOnly) unavailable = DIAGNOSIS_ONLY;
-  else if (!supported) unavailable = 'Konfigurasi NAT terstruktur baru tersedia untuk RouterOS. Gunakan CLI untuk profil ini.';
-  else if (!scenarioReady) unavailable = 'Panel konfigurasi terstruktur untuk tiket ini belum tersedia. Gunakan CLI untuk perubahan konfigurasi.';
 
   const client = device === 'a' ? 'a' : 'b';
-  const link = device === 'router' ? false : probe(attempt.state, 'gateway', client).ok;
+  const gatewayReachable = device !== 'router' && probe(attempt.state, 'gateway', client).status === 'passed';
   const clientIp = client === 'a' ? LAB_ADDRESSES.clientA : LAB_ADDRESSES.clientB;
 
   return (
@@ -56,13 +48,13 @@ export function ConfigurationPanel({
         <button type="button" className="text-button config-close" onClick={onClose}><ArrowLeft size={16} /> Kembali ke terminal</button>
       </div>
       {device === 'router' ? (
-        editable ? (
+        supported ? (
           <MikrotikWinbox attempt={attempt} vendor={vendor} busy={busy} onApply={onApply} onUndo={onUndo}
             error={error} syncToken={syncToken} />
         ) : (
           <div className="panel config-panel">
             <div className="panel-title"><h2>Konfigurasi router</h2></div>
-            <p className="notice config-notice" role="status">{unavailable}</p>
+            <p className="notice config-notice" role="status">Panel penyuntingan belum tersedia untuk profil ini.</p>
             <button type="button" className="primary-button" disabled>Terapkan</button>
           </div>
         )
@@ -73,7 +65,7 @@ export function ConfigurationPanel({
             <dt>Alamat IP</dt><dd>{clientIp}/24</dd>
             <dt>Gateway</dt><dd>{LAB_ADDRESSES.lan}</dd>
             <dt>DNS</dt><dd>{attempt.state.clientDns[client]}</dd>
-            <dt>Status tautan</dt><dd>{link ? 'Aktif' : 'Terputus'}</dd>
+            <dt>Akses gateway</dt><dd>{gatewayReachable ? 'Terjangkau' : 'Tidak terjangkau'}</dd>
           </dl>
           <p className="config-readonly">Ringkasan hanya-baca. Perubahan alamat PC dilakukan lewat CLI pada tab Terminal.</p>
         </div>

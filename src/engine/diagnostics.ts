@@ -1,5 +1,5 @@
 import { command, type CommandResult } from './configuration'
-import { type ClientId, type LabState, DIAGNOSIS_ONLY, LAB_ADDRESSES, ipv4, pingDestination, probe, validWanRoute } from './model'
+import { type ClientId, type LabState, LAB_ADDRESSES, canPing, ipv4, probe, validWanRoute } from './model'
 
 export function pingLines(state: LabState, destination: string, client?: ClientId, count = 1): string[] {
   if (destination !== LAB_ADDRESSES.domain && ipv4(destination) === null) {
@@ -8,13 +8,13 @@ export function pingLines(state: LabState, destination: string, client?: ClientI
   const target = destination === LAB_ADDRESSES.domain ? LAB_ADDRESSES.web : destination
   if (client && destination === LAB_ADDRESSES.domain) {
     const dns = probe(state, 'client-dns', client)
-    if (!dns.ok) {
-      return [`DNS: ${dns.detail}`]
+    if (dns.status === 'failed') {
+      return [`Ping request could not find host ${destination}.`]
     }
   }
-  const result = pingDestination(state, target, client)
+  const reached = canPing(state, target, client)
   if (client) {
-    return result.ok
+    return reached
       ? [`Reply from ${target}: bytes=32`, 'Sent = 1, Received = 1, Lost = 0']
       : [`Ping ${target}: Request timed out.`, 'Sent = 1, Received = 0, Lost = 1']
   }
@@ -22,14 +22,14 @@ export function pingLines(state: LabState, destination: string, client?: ClientI
     case 'mikrotik':
       return [
         'SEQ  HOST               STATUS',
-        ...Array.from({ length: count }, (_, index) => `${index}    ${target.padEnd(19)}${result.ok ? 'reply' : 'timeout'}`),
-        `sent=${count} received=${result.ok ? count : 0} packet-loss=${result.ok ? 0 : 100}%`,
+        ...Array.from({ length: count }, (_, index) => `${index}    ${target.padEnd(19)}${reached ? 'reply' : 'timeout'}`),
+        `sent=${count} received=${reached ? count : 0} packet-loss=${reached ? 0 : 100}%`,
       ]
     case 'cisco':
-      return [`Sending 1 ICMP Echo to ${target}`, result.ok ? '!' : '.', `Success rate is ${result.ok ? '100 percent (1/1)' : '0 percent (0/1)'}`]
+      return [`Sending 1 ICMP Echo to ${target}`, reached ? '!' : '.', `Success rate is ${reached ? '100 percent (1/1)' : '0 percent (0/1)'}`]
     case 'huawei':
-      return [`PING ${target}`, result.ok ? `Reply from ${target}` : 'Request time out',
-        `1 packet(s) transmitted, ${result.ok ? 1 : 0} packet(s) received`]
+      return [`PING ${target}`, reached ? `Reply from ${target}` : 'Request time out',
+        `1 packet(s) transmitted, ${reached ? 1 : 0} packet(s) received`]
   }
 }
 
@@ -39,7 +39,7 @@ export function traceLines(state: LabState, destination: string, client?: Client
   }
   const hops = [`Tracing route to ${destination}`]
   if (client) {
-    if (!probe(state, 'gateway', client).ok) {
+    if (!canPing(state, LAB_ADDRESSES.lan, client)) {
       return [...hops, '1  *']
     }
     hops.push(`1  ${LAB_ADDRESSES.lan}`)
@@ -48,15 +48,13 @@ export function traceLines(state: LabState, destination: string, client?: Client
     }
   }
   if (destination === LAB_ADDRESSES.gateway) {
-    const wan = pingDestination(state, destination, client)
-    return [...hops, `${hops.length}  ${wan.ok ? destination : '*'}`]
+    return [...hops, `${hops.length}  ${canPing(state, destination, client) ? destination : '*'}`]
   }
   const knownUpstream = destination === LAB_ADDRESSES.web || destination === LAB_ADDRESSES.dns
-  if (knownUpstream && validWanRoute(state, destination) && pingDestination(state, LAB_ADDRESSES.gateway, client).ok) {
+  if (knownUpstream && validWanRoute(state, destination) && canPing(state, LAB_ADDRESSES.gateway, client)) {
     hops.push(`${hops.length}  ${LAB_ADDRESSES.gateway}`)
   }
-  const result = pingDestination(state, destination, client)
-  return [...hops, `${hops.length}  ${result.ok ? destination : '*'}`]
+  return [...hops, `${hops.length}  ${canPing(state, destination, client) ? destination : '*'}`]
 }
 
 export function executeClientCommand(state: LabState, input: string, client: ClientId = 'a'): CommandResult {
@@ -79,9 +77,6 @@ export function executeClientCommand(state: LabState, input: string, client: Cli
     if (ipv4(target) === null) {
       return { state, lines: ['Alamat IPv4 resolver tidak valid.'] }
     }
-    if (state.scenario === 'upstream' && target !== state.clientDns[client]) {
-      return { state, lines: [DIAGNOSIS_ONLY] }
-    }
     return { state: { ...state, clientDns: { ...state.clientDns, [client]: target } }, lines: [`DNS PC ${client.toUpperCase()}: ${target}`] }
   }
   if (action === 'ping') {
@@ -96,7 +91,7 @@ export function executeClientCommand(state: LabState, input: string, client: Cli
       return { state, lines: ['Nama host tidak tersedia pada topologi lab.'] }
     }
     const result = probe(state, action === 'nslookup' ? 'client-dns' : 'client-web', client)
-    return { state, lines: [result.detail] }
+    return { state, lines: [result.rawOutput] }
   }
   return { state, lines: ['Perintah PC tidak dikenal. Ketik help untuk bantuan.'] }
 }

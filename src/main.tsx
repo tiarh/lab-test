@@ -3,13 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { ArrowRight, Workflow } from 'lucide-react';
 import { findScenario, scenarios, vendors, type Scenario } from './catalog';
 import type { Vendor } from './engine';
-import { loadAttempt, makeAttempt, saveAttempt, type Attempt } from './session';
+import { loadAttempt, loadTrainingMode, makeAttempt, saveAttempt, saveTrainingMode, type Attempt, type TrainingMode } from './session';
 import './styles.css';
 
 type Page = 'catalog' | 'curriculum' | 'workspace';
 const LabWorkspace = lazy(async () => ({ default: (await import('./LabWorkspace')).LabWorkspace }));
 
-const filters = ['Semua kasus', 'Provisioning', 'Troubleshooting', 'Eskalasi'] as const;
+const filters = ['Semua kasus', 'Provisioning', 'Troubleshooting'] as const;
 const curriculum = [
   { title: 'Operasi NOC', note: 'Alpha tersedia', subjects: 'Provisioning WAN statis, interface, default route, NAT, DNS, dan eskalasi upstream.' },
   { title: 'CCNA 200-301', note: 'Direncanakan', subjects: 'Dual-stack, switching, OSPF, akses, layanan, monitoring, dan otomasi.' },
@@ -26,6 +26,7 @@ function App() {
   const [ready, setReady] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const [candidate, setCandidate] = useState<Scenario>();
+  const [trainingMode, setTrainingMode] = useState(loadTrainingMode);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +64,11 @@ function App() {
     }
     setAttempt(makeAttempt(vendor, scenario.id));
     navigate('workspace');
+  }
+
+  function changeTrainingMode(mode: TrainingMode) {
+    setTrainingMode(mode);
+    saveTrainingMode(mode);
   }
 
   const activeScenario = findScenario(attempt?.scenario);
@@ -121,7 +127,7 @@ function App() {
                   <article className="lab-row">
                     <span className="case-code">{item.code}</span>
                     <div className="lab-description"><h2>{item.title}</h2><p>{item.summary}</p></div>
-                    <p className="lab-meta"><span>{item.topic}</span><span>{item.minutes} menit</span></p>
+                    <p className="lab-meta">{item.minutes} menit</p>
                     <button type="button" className="secondary-button open-lab" disabled={!ready} aria-label={`Buka lab ${item.title}`} onClick={() => start(item)}>
                       Buka lab <ArrowRight size={15} />
                     </button>
@@ -147,6 +153,7 @@ function App() {
         {page === 'workspace' && attempt && activeScenario && (
           <Suspense fallback={<p className="notice" role="status">Membuka workspace…</p>}>
             <LabWorkspace key={attempt.key} attempt={attempt} scenario={activeScenario} setAttempt={setAttempt}
+              trainingMode={trainingMode} onTrainingMode={changeTrainingMode}
               onBack={() => navigate('catalog')} onReset={() => setAttempt(makeAttempt(attempt.vendor, attempt.scenario))} />
           </Suspense>
         )}

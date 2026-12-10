@@ -1,6 +1,8 @@
 export type Vendor = 'mikrotik' | 'cisco' | 'huawei'
 export type ScenarioId = 'provision' | 'nat' | 'wan' | 'route' | 'dns' | 'upstream'
 export type ProbeId = 'gateway' | 'wan-gateway' | 'router-internet' | 'client-internet' | 'client-dns' | 'client-web'
+export type ProbeStatus = 'passed' | 'failed'
+export type ProbeResult = { status: ProbeStatus; rawOutput: string }
 export type ClientId = 'a' | 'b'
 export type PortId = 'wan' | 'lan'
 
@@ -48,7 +50,6 @@ export interface LabState {
 export const PORTS: PortId[] = ['wan', 'lan']
 export const CLIENTS: ClientId[] = ['a', 'b']
 export const DEFAULT_ROUTE: Cidr = { ip: '0.0.0.0', prefix: 0 }
-export const DIAGNOSIS_ONLY = 'Tiket ini hanya mengizinkan diagnosis. Rekam bukti dan eskalasi tanpa mengubah konfigurasi.'
 
 export function configurationKey({ ports, routes, nat, acl, clientDns }: LabState): string {
   return JSON.stringify({ ports, routes, nat, acl, clientDns })
@@ -165,12 +166,6 @@ export function createLab(vendor: Vendor, scenario: ScenarioId): LabState {
   }
 }
 
-type ProbeResult = { ok: boolean; detail: string }
-
-function status(ok: boolean, pass: string, fail: string): ProbeResult {
-  return { ok, detail: ok ? pass : fail }
-}
-
 export function clientIp(client: ClientId): string {
   return client === 'b' ? LAB_ADDRESSES.clientB : LAB_ADDRESSES.clientA
 }
@@ -227,60 +222,56 @@ function natMatches(state: LabState, client: ClientId): boolean {
     (!rule.acl || state.acl[rule.acl]?.some((entry) => includes(entry.source, sourceIp))))
 }
 
-export function pingDestination(state: LabState, destination: string, client?: ClientId): ProbeResult {
+export function canPing(state: LabState, destination: string, client?: ClientId): boolean {
   if (client && !lanReachable(state, client)) {
-    return { ok: false, detail: 'PC tidak dapat mencapai gateway LAN. Periksa link dan alamat LAN.' }
+    return false
   }
   if (destination === LAB_ADDRESSES.lan) {
-    return status(state.ports.lan.up && state.ports.lan.address?.ip === destination,
-      'Gateway LAN menjawab ping.', 'Gateway LAN tidak menjawab ping.')
+    return state.ports.lan.up && state.ports.lan.address?.ip === destination
   }
   if (destination === LAB_ADDRESSES.gateway || destination === LAB_ADDRESSES.wan) {
-    if (!wanReachable(state)) {
-      return { ok: false, detail: 'Link atau alamat WAN belum bisa menjangkau gateway ISP.' }
-    }
-    const ok = !client || destination === LAB_ADDRESSES.wan || natMatches(state, client)
-    return status(ok, 'Endpoint WAN menjawab ping.', 'ISP tidak memiliki rute balik ke alamat privat PC.')
+    return wanReachable(state) && (!client || destination === LAB_ADDRESSES.wan || natMatches(state, client))
   }
-  if (destination !== LAB_ADDRESSES.web && destination !== LAB_ADDRESSES.dns) {
-    return { ok: false, detail: 'Alamat tujuan tidak tersedia pada topologi lab.' }
-  }
-  if (!wanReachable(state)) {
-    return { ok: false, detail: 'Gateway ISP belum bisa dijangkau dari WAN.' }
-  }
-  if (!validWanRoute(state, destination)) {
-    return { ok: false, detail: 'Rute ke tujuan tidak mengarah ke gateway ISP yang aktif.' }
-  }
-  if (client && !natMatches(state, client)) {
-    return { ok: false, detail: 'Trafik PC keluar tanpa translasi sumber yang sesuai. ISP tidak memiliki rute balik.' }
-  }
-  return status(state.upstream, 'Tujuan simulasi menjawab ping.', 'Gateway ISP menjawab. Tujuan di sisi upstream belum bisa dijangkau.')
+  return (destination === LAB_ADDRESSES.web || destination === LAB_ADDRESSES.dns) &&
+    wanReachable(state) && validWanRoute(state, destination) && (!client || natMatches(state, client)) && state.upstream
 }
 
-export function probe(state: LabState, id: ProbeId, client: ClientId = 'a'): ProbeResult {
+function probePassed(state: LabState, id: ProbeId, client: ClientId): boolean {
   switch (id) {
     case 'gateway':
-      return pingDestination(state, LAB_ADDRESSES.lan, client)
+      return canPing(state, LAB_ADDRESSES.lan, client)
     case 'wan-gateway':
-      return pingDestination(state, LAB_ADDRESSES.gateway)
+      return canPing(state, LAB_ADDRESSES.gateway)
     case 'router-internet':
-      return pingDestination(state, LAB_ADDRESSES.web)
+      return canPing(state, LAB_ADDRESSES.web)
     case 'client-internet':
-      return pingDestination(state, LAB_ADDRESSES.web, client)
+      return canPing(state, LAB_ADDRESSES.web, client)
     case 'client-dns':
     case 'client-web': {
       const dns = state.clientDns[client]
-      const reply = pingDestination(state, dns, client)
-      if (dns !== LAB_ADDRESSES.dns || !reply.ok) {
-        return { ok: false, detail: dns === LAB_ADDRESSES.dns ? reply.detail : `Resolver ${dns} tidak tersedia di lab.` }
-      }
-      if (id === 'client-dns') {
-        return { ok: true, detail: `${LAB_ADDRESSES.domain} → ${LAB_ADDRESSES.web}` }
-      }
-      const web = pingDestination(state, LAB_ADDRESSES.web, client)
-      return web.ok ? { ok: true, detail: `HTTP 200 dari ${LAB_ADDRESSES.domain}.` } : web
+      return dns === LAB_ADDRESSES.dns && canPing(state, dns, client) &&
+        (id === 'client-dns' || canPing(state, LAB_ADDRESSES.web, client))
     }
   }
+}
+
+export function probeOutput(id: ProbeId, status: ProbeStatus): string {
+  const passed = status === 'passed'
+  if (id === 'client-dns') {
+    return passed
+      ? `${LAB_ADDRESSES.domain}: ${LAB_ADDRESSES.web}`
+      : `nslookup: can't resolve '${LAB_ADDRESSES.domain}'`
+  }
+  if (id === 'client-web') {
+    return passed ? 'HTTP 200 OK' : 'curl: (28) Connection timed out'
+  }
+  const destination = id === 'gateway' ? LAB_ADDRESSES.lan : id === 'wan-gateway' ? LAB_ADDRESSES.gateway : LAB_ADDRESSES.web
+  return passed ? `Reply from ${destination}: bytes=32` : `Ping ${destination}: Request timed out.`
+}
+
+export function probe(state: LabState, id: ProbeId, client: ClientId = 'a'): ProbeResult {
+  const status = probePassed(state, id, client) ? 'passed' : 'failed'
+  return { status, rawOutput: probeOutput(id, status) }
 }
 
 export function getStatus(state: LabState) {
@@ -294,43 +285,38 @@ export function getStatus(state: LabState) {
 }
 
 export interface GradeOptions {
-  escalated?: boolean
   evidence?: readonly ProbeId[]
 }
 
 export function grade(state: LabState, options: GradeOptions = {}): { passed: boolean; detail: string } {
   if (state.scenario === 'upstream') {
-    const baseline = createLab(state.vendor, 'upstream')
     const complete = options.evidence?.includes('wan-gateway') && options.evidence.includes('router-internet')
-    if (configurationKey(state) !== configurationKey(baseline)) {
-      return { passed: false, detail: 'Pulihkan konfigurasi awal router dan PC sebelum eskalasi.' }
-    }
-    if (!complete || !probe(state, 'wan-gateway').ok || probe(state, 'router-internet').ok) {
+    if (!complete || !probePassed(state, 'wan-gateway', 'a') ||
+      !validWanRoute(state, LAB_ADDRESSES.web) || probePassed(state, 'router-internet', 'a')) {
       return { passed: false, detail: 'Rekam bukti pengujian gateway WAN dan tujuan internet dari router.' }
     }
-    return options.escalated
-      ? { passed: true, detail: 'Lulus. Bukti menunjukkan anomali di luar router pelanggan. Eskalasi ke ISP tepat.' }
-      : { passed: false, detail: 'Bukti cukup. Pilih eskalasi ke ISP dan lengkapi handover.' }
+    return { passed: true, detail: 'Lulus. Bukti mendukung eskalasi ke ISP.' }
   }
   if (state.scenario === 'provision') {
     const lan = state.ports.lan.address
     const wan = state.ports.wan.address
     if (lan?.ip !== LAB_ADDRESSES.lan || lan.prefix !== LAB_ADDRESSES.lanPrefix ||
       wan?.ip !== LAB_ADDRESSES.wan || wan.prefix !== LAB_ADDRESSES.wanPrefix) {
-      return { passed: false, detail: 'Gunakan alamat dan prefix LAN/WAN sesuai spesifikasi tiket provisioning.' }
+      return { passed: false, detail: 'Konfigurasi belum memenuhi spesifikasi tiket.' }
     }
   }
   if ((state.scenario === 'provision' || state.scenario === 'route') && !usableDefaultRoute(state)) {
-    return { passed: false, detail: 'Pasang default route IPv4 yang aktif melalui next hop ISP.' }
+    return { passed: false, detail: 'Konfigurasi belum memenuhi spesifikasi tiket.' }
   }
-  if (!probe(state, 'router-internet').ok) {
-    return { passed: false, detail: 'Router belum mencapai tujuan simulasi. Periksa WAN dan routing.' }
+  const router = probe(state, 'router-internet')
+  if (router.status === 'failed') {
+    return { passed: false, detail: `Router: ${router.rawOutput}` }
   }
   for (const client of CLIENTS) {
     const failed = (['gateway', 'client-internet', 'client-dns', 'client-web'] as const)
-      .map((id) => probe(state, id, client)).find((result) => !result.ok)
+      .map((id) => probe(state, id, client)).find((result) => result.status === 'failed')
     if (failed) {
-      return { passed: false, detail: `PC ${client.toUpperCase()}: ${failed.detail}` }
+      return { passed: false, detail: `PC ${client.toUpperCase()}: ${failed.rawOutput}` }
     }
   }
   return { passed: true, detail: 'Lulus. Kedua PC bisa mencapai gateway, akses IP, resolusi DNS, dan layanan web simulasi.' }

@@ -1,16 +1,15 @@
 import {
-  configurationKey, createLab, getStatus,
-  type LabState, type ProbeId, type ScenarioId, type Vendor,
+  configurationKey, createLab, getStatus, probeOutput,
+  type LabState, type ProbeId, type ProbeResult, type ScenarioId, type Vendor,
 } from './engine';
-import { findScenario, isVendor } from './catalog';
+import { findScenario, isVendor, probes } from './catalog';
+import { migrateLegacyDiagnosticLine } from './engine/legacy-diagnostics';
 
 export type Evidence = {
   id: ProbeId;
   origin: 'router' | 'a' | 'b';
   revision: number;
-  ok: boolean;
-  detail: string;
-};
+} & ProbeResult;
 
 export type Checkpoint = {
   id: string;
@@ -21,7 +20,7 @@ export type Checkpoint = {
 };
 
 export type Attempt = {
-  version: 1;
+  version: 2;
   key: string;
   vendor: Vendor;
   scenario: ScenarioId;
@@ -34,16 +33,37 @@ export type Attempt = {
   notes: string;
   completed: boolean;
   checkpoints?: Checkpoint[];
+  unnecessaryChanges?: string[];
 };
 
 const database = 'lab-noc';
 const store = 'attempts';
-const activeKey = 'current';
+const legacyKey = 'current';
+const activeKey = 'current-v2';
 const checkpointLimit = 10;
+const trainingModeKey = 'lab-noc-training-mode';
+
+export type TrainingMode = 'noc' | 'learning';
+
+export function loadTrainingMode(): TrainingMode {
+  try {
+    return localStorage.getItem(trainingModeKey) === 'learning' ? 'learning' : 'noc';
+  } catch {
+    return 'noc';
+  }
+}
+
+export function saveTrainingMode(mode: TrainingMode) {
+  try {
+    localStorage.setItem(trainingModeKey, mode);
+  } catch {
+    // The selected mode still applies to the current page.
+  }
+}
 
 export function makeAttempt(vendor: Vendor, scenario: ScenarioId): Attempt {
   return {
-    version: 1, key: crypto.randomUUID(), vendor, scenario, state: createLab(vendor, scenario),
+    version: 2, key: crypto.randomUUID(), vendor, scenario, state: createLab(vendor, scenario),
     routerLog: ['Konsol router siap. Ketik perintah CLI di bawah.'],
     clientLog: ['Konsol PC A. Gunakan ipconfig, ping, atau nslookup.'],
     commands: [], revision: 0, evidence: [], notes: '', completed: false, checkpoints: [],
@@ -52,6 +72,11 @@ export function makeAttempt(vendor: Vendor, scenario: ScenarioId): Attempt {
 
 export function configurationChanged(previous: LabState, current: LabState) {
   return configurationKey(previous) !== configurationKey(current);
+}
+
+export function recordUnnecessaryChange(attempt: Attempt, label: string): Attempt {
+  if (attempt.scenario !== 'upstream') return attempt;
+  return { ...attempt, unnecessaryChanges: [...(attempt.unnecessaryChanges ?? []), label].slice(-200) };
 }
 
 export function commitGuiChange(attempt: Attempt, nextState: LabState, label: string): Attempt {
@@ -65,13 +90,13 @@ export function commitGuiChange(attempt: Attempt, nextState: LabState, label: st
     label,
     appliedKey: configurationKey(nextState),
   };
-  return {
+  return recordUnnecessaryChange({
     ...attempt,
     state: nextState,
     revision: attempt.revision + 1,
     completed: attempt.completed ? false : attempt.completed,
     checkpoints: [...(attempt.checkpoints ?? []), checkpoint].slice(-checkpointLimit),
-  };
+  }, label);
 }
 
 export type UndoGuiResult =
@@ -130,10 +155,33 @@ function sanitizeCheckpoints(value: unknown, vendor: Vendor, scenario: ScenarioI
   return checkpoints.slice(-checkpointLimit);
 }
 
+function normalizeEvidence(entries: unknown[], legacy: boolean): Evidence[] {
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const item = entry as Partial<Evidence> & { ok?: boolean };
+    const id = probes.find((probe) => probe.id === item.id)?.id;
+    const { origin, revision } = item;
+    if (!id || (origin !== 'router' && origin !== 'a' && origin !== 'b')
+        || typeof revision !== 'number' || !Number.isInteger(revision)) return [];
+    if (legacy) {
+      if (typeof item.ok !== 'boolean') return [];
+      const status = item.ok ? 'passed' : 'failed';
+      return [{ id, origin, revision, status, rawOutput: probeOutput(id, status) }];
+    }
+    if ((item.status !== 'passed' && item.status !== 'failed') || typeof item.rawOutput !== 'string') return [];
+    return [{ id, origin, revision, status: item.status, rawOutput: item.rawOutput }];
+  });
+}
+
+function normalizeLog(lines: unknown[], legacy: boolean): string[] {
+  const strings = lines.filter((line): line is string => typeof line === 'string');
+  return legacy ? strings.map(migrateLegacyDiagnosticLine) : strings;
+}
+
 export function normalizeAttempt(value: unknown): Attempt | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const candidate = value as Partial<Attempt>;
-  if (candidate.version !== 1 || !isVendor(candidate.vendor) || !findScenario(candidate.scenario)) return undefined;
+  const candidate = value as Omit<Partial<Attempt>, 'version' | 'evidence'> & { version?: number; evidence?: unknown };
+  if ((candidate.version !== 1 && candidate.version !== 2) || !isVendor(candidate.vendor) || !findScenario(candidate.scenario)) return undefined;
   if (typeof candidate.key !== 'string' || typeof candidate.notes !== 'string'
       || typeof candidate.revision !== 'number' || !Number.isInteger(candidate.revision)
       || typeof candidate.completed !== 'boolean' || !Array.isArray(candidate.evidence)
@@ -146,21 +194,24 @@ export function normalizeAttempt(value: unknown): Attempt | undefined {
   } catch {
     return undefined;
   }
+  const legacy = candidate.version === 1;
   return {
-    ...candidate,
-    version: 1,
+    version: 2,
     key: candidate.key,
     vendor: candidate.vendor,
     scenario: candidate.scenario as ScenarioId,
     state: candidate.state,
-    routerLog: candidate.routerLog,
-    clientLog: candidate.clientLog,
-    commands: candidate.commands,
+    routerLog: normalizeLog(candidate.routerLog, legacy),
+    clientLog: normalizeLog(candidate.clientLog, legacy),
+    commands: normalizeLog(candidate.commands, legacy),
     revision: candidate.revision,
-    evidence: candidate.evidence,
+    evidence: normalizeEvidence(candidate.evidence, legacy),
     notes: candidate.notes,
     completed: candidate.completed,
     checkpoints: sanitizeCheckpoints(candidate.checkpoints, candidate.vendor, candidate.scenario as ScenarioId),
+    ...(Array.isArray(candidate.unnecessaryChanges) && {
+      unnecessaryChanges: candidate.unnecessaryChanges.filter((label): label is string => typeof label === 'string').slice(-200),
+    }),
   };
 }
 
@@ -179,12 +230,25 @@ function openDatabase() {
 
 export async function loadAttempt() {
   const db = await openDatabase();
-  const value = await new Promise<unknown>((resolve, reject) => {
-    const request = db.transaction(store).objectStore(store).get(activeKey);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+  return new Promise<Attempt | undefined>((resolve, reject) => {
+    const transaction = db.transaction(store, 'readwrite');
+    transaction.onerror = transaction.onabort = () => reject(transaction.error);
+    const attempts = transaction.objectStore(store);
+    let attempt: Attempt | undefined;
+    transaction.oncomplete = () => resolve(attempt);
+    const current = attempts.get(activeKey);
+    current.onsuccess = () => {
+      if (current.result !== undefined) {
+        attempt = normalizeAttempt(current.result);
+        return;
+      }
+      const previous = attempts.get(legacyKey);
+      previous.onsuccess = () => {
+        attempt = normalizeAttempt(previous.result);
+        if (attempt) attempts.put(attempt, activeKey);
+      };
+    };
   });
-  return normalizeAttempt(value);
 }
 
 export async function saveAttempt(attempt: Attempt) {
