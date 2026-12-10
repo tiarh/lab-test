@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ArrowLeft, Check, ChevronDown, Download, RotateCcw, SlidersHorizontal, Terminal as TerminalIcon, X } from 'lucide-react';
 import { probes, vendors, commandGuide, type Scenario } from './catalog';
-import { getPrompt, getStatus, grade, probe, type NatChange, type ProbeId } from './engine';
+import { getPrompt, grade, probe, type NatChange, type ProbeId } from './engine';
+import { deriveTopology, type TopologyNodeId } from './engine/topology';
 import { commitGuiChange, configurationChanged, recordUnnecessaryChange, undoGuiChange, type Attempt, type Evidence, type TrainingMode } from './session';
 import type { CommandRequest, ConfigureRequest, WorkerResponse } from './worker-protocol';
 import { ConfigurationPanel, type ConfigDevice } from './ConfigurationPanel';
@@ -40,6 +41,7 @@ type Props = {
 export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTrainingMode, onBack, onReset }: Props) {
   const [busy, setBusy] = useState(false);
   const [client, setClient] = useState<'a' | 'b'>('a');
+  const [consoleDevice, setConsoleDevice] = useState<TopologyNodeId>('router');
   const [result, setResult] = useState<{ passed: boolean; detail: string; revision: number }>();
   const [askReset, setAskReset] = useState(false);
   const [hintCount, setHintCount] = useState(0);
@@ -48,9 +50,13 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
   const [configError, setConfigError] = useState<{ detail: string; code?: string }>();
   const [configSync, setConfigSync] = useState(0);
   const worker = useRef<Worker | null>(null);
+  const terminalSlot = useRef<HTMLDivElement>(null);
   const pending = useRef<Pending | undefined>(undefined);
   const sequence = useRef(0);
-  const status = getStatus(attempt.state);
+  const topology = deriveTopology(attempt.state);
+  const inspection = consoleDevice === 'router' || consoleDevice === 'a' || consoleDevice === 'b'
+    ? undefined
+    : topology.nodes.find((node) => node.id === consoleDevice);
   const vendor = vendors[attempt.vendor];
   const currentKey = attempt.key;
 
@@ -123,6 +129,22 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
     worker.current.postMessage({
       kind: 'command', id, source, client, input, state: attempt.state, expectedRevision: attempt.revision,
     } satisfies CommandRequest);
+  }
+
+  function selectConsole(node: TopologyNodeId) {
+    setConsoleDevice(node);
+    if (node === 'a' || node === 'b') setClient(node);
+  }
+
+  function openConsole(node: TopologyNodeId) {
+    selectConsole(node);
+    setView('terminal');
+    requestAnimationFrame(() => terminalSlot.current?.focus());
+  }
+
+  function selectProbeClient(next: 'a' | 'b') {
+    if (consoleDevice === 'a' || consoleDevice === 'b') selectConsole(next);
+    else setClient(next);
   }
 
   function applyConfig(change: NatChange, label: string, baseRevision: number) {
@@ -243,26 +265,9 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
               </details>
             )}
           </section>
-          <div className="panel-switch" role="group" aria-label="Mode panel kerja">
-            <button type="button" aria-pressed={view === 'terminal'} onClick={() => setView('terminal')}>
-              <TerminalIcon size={16} /> Terminal
-            </button>
-            <button type="button" aria-pressed={view === 'config'} onClick={() => setView('config')}>
-              <SlidersHorizontal size={16} /> Konfigurasi
-            </button>
-          </div>
-          <div className="panel-slot" hidden={view !== 'terminal'}>
-            <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)} client={client}
-              busy={busy} active={view === 'terminal'} onClient={setClient} onCommand={runCommand} />
-          </div>
-          <div className="panel-slot" hidden={view !== 'config'}>
-            <ConfigurationPanel attempt={attempt} vendor={attempt.vendor} busy={busy} device={configDevice}
-              onDevice={setConfigDevice} onApply={applyConfig} onUndo={undoConfig} onClose={() => setView('terminal')}
-              error={configError} syncToken={configSync} />
-          </div>
-          <section className="panel topology-panel">
-            <div className="panel-title"><h2>Topologi jaringan</h2></div>
-            <Topology lan={status.lan} wan={status.wan} />
+          <section className="panel topology-panel" aria-labelledby="topology-title">
+            <div className="panel-title"><h2 id="topology-title">Topologi jaringan</h2></div>
+            <Topology topology={topology} selected={view === 'terminal' ? consoleDevice : undefined} onSelect={openConsole} />
             <details className="addressing">
               <summary>Denah alamat <ChevronDown size={15} /></summary>
               <dl>
@@ -274,13 +279,32 @@ export function LabWorkspace({ attempt, scenario, setAttempt, trainingMode, onTr
               </dl>
             </details>
           </section>
+          <div className="panel-switch" role="group" aria-label="Mode panel kerja">
+            <button type="button" aria-pressed={view === 'terminal'} onClick={() => setView('terminal')}>
+              <TerminalIcon size={16} /> Terminal
+            </button>
+            <button type="button" aria-pressed={view === 'config'} onClick={() => setView('config')}>
+              <SlidersHorizontal size={16} /> Konfigurasi
+            </button>
+          </div>
+          <div id="terminal-workspace" ref={terminalSlot} tabIndex={-1} role="group" aria-label="Area konsol"
+            className="panel-slot" hidden={view !== 'terminal'}>
+            <TerminalPanel routerLog={attempt.routerLog} clientLog={attempt.clientLog} prompt={getPrompt(attempt.state)}
+              device={consoleDevice} inspection={inspection} busy={busy} active={view === 'terminal'}
+              onDevice={selectConsole} onCommand={runCommand} />
+          </div>
+          <div className="panel-slot" hidden={view !== 'config'}>
+            <ConfigurationPanel attempt={attempt} vendor={attempt.vendor} busy={busy} device={configDevice}
+              onDevice={setConfigDevice} onApply={applyConfig} onUndo={undoConfig} onClose={() => setView('terminal')}
+              error={configError} syncToken={configSync} />
+          </div>
         </div>
         <aside className="right-stack">
           <section className="panel verification">
             <div className="panel-title"><h2>Verifikasi koneksi</h2></div>
             <div className="client-select" role="group" aria-label="Pilih PC pengujian">
-              <button type="button" aria-pressed={client === 'a'} onClick={() => setClient('a')}>PC A</button>
-              <button type="button" aria-pressed={client === 'b'} onClick={() => setClient('b')}>PC B</button>
+              <button type="button" aria-pressed={client === 'a'} onClick={() => selectProbeClient('a')}>PC A</button>
+              <button type="button" aria-pressed={client === 'b'} onClick={() => selectProbeClient('b')}>PC B</button>
             </div>
             <ul className="probe-list">
               {probes.map((item) => {
